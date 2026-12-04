@@ -137,6 +137,16 @@ func (c *cluster) reconcileCephDaemons(rookImage string, cephVersion cephver.Cep
 		return c.ClusterInfo.Context.Err()
 	}
 
+	// Downstream-only (TNF): now that the mons are up and Ceph is reachable, mark down the OSDs of
+	// any out-of-service tainted node before the slower mgr/osd orchestration, so Ceph recovery
+	// starts without waiting for the mon heartbeat grace period. Best-effort: log a failure here and
+	// requeue at the end so the rest of the orchestration still runs and fencing is retried (see
+	// tnf.go).
+	fenceErr := c.fenceOutOfServiceNodes()
+	if fenceErr != nil {
+		log.NamespacedWarning(c.Namespace, logger, "failed to fence out-of-service nodes, will retry: %v", fenceErr)
+	}
+
 	// Execute actions after the monitors are up and running
 	log.NamespacedDebug(c.Namespace, logger, "monitors are up and running, executing post actions")
 	err = c.postMonStartupActions(cephVersion)
@@ -193,6 +203,12 @@ func (c *cluster) reconcileCephDaemons(rookImage string, cephVersion cephver.Cep
 
 		// reset the isUpgrade flag
 		c.isUpgrade = false
+	}
+
+	// Downstream-only (TNF): the cluster is otherwise reconciled; if out-of-service node fencing
+	// failed earlier, return its error so the reconcile is requeued to retry it (see tnf.go).
+	if fenceErr != nil {
+		return fenceErr
 	}
 
 	return nil
