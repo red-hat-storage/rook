@@ -112,6 +112,12 @@ func predicateForNodeWatcher[T *corev1.Node](ctx context.Context, client client.
 				return true
 			}
 
+			// Downstream-only: trigger a reconcile when a node carries the out-of-service
+			// taint (see tnf.go).
+			if reconcileOnOutOfServiceTaint(objNew) {
+				return true
+			}
+
 			if !shouldReconcileChangedNode(objOld, objNew) {
 				return false
 			}
