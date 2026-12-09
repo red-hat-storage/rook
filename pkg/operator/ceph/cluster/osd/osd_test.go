@@ -662,6 +662,35 @@ func TestGetOSDInfo(t *testing.T) {
 		assert.Equal(t, osd5.ID, osdInfo5.ID)
 		assert.Equal(t, osd5.CVMode, osdInfo5.CVMode)
 	})
+
+	t.Run("detect encrypted OSDs", func(t *testing.T) {
+		osdProp := osdProperties{
+			crushHostname: node,
+			pvc:           corev1.PersistentVolumeClaimVolumeSource{ClaimName: "pvc"},
+		}
+
+		// not encrypted
+		d, err := c.makeDeployment(osdProp, osd1, dataPathMap)
+		assert.NoError(t, err)
+		osdInfo, err := c.getOSDInfo(d)
+		assert.NoError(t, err)
+		assert.False(t, osdInfo.Encrypted)
+
+		// encrypted label
+		d.Labels[encrypted] = "true"
+		osdInfo, err = c.getOSDInfo(d)
+		assert.NoError(t, err)
+		assert.True(t, osdInfo.Encrypted)
+
+		// dmcrypt block path, for deployments created before the label
+		dmcryptOSD := &OSDInfo{ID: 3, UUID: "osd-uuid", BlockPath: "/dev/mapper/set1-data-0-abc-block-dmcrypt", CVMode: "raw"}
+		d, err = c.makeDeployment(osdProp, dmcryptOSD, dataPathMap)
+		assert.NoError(t, err)
+		delete(d.Labels, encrypted)
+		osdInfo, err = c.getOSDInfo(d)
+		assert.NoError(t, err)
+		assert.True(t, osdInfo.Encrypted)
+	})
 }
 
 func TestGetPreparePlacement(t *testing.T) {
