@@ -900,8 +900,12 @@ spec:
       modprobe:
         moduleName: drbd_transport_tcp
         dirName: /opt
+      # KMM requires at least one kernelMappings entry (literal or regexp). The regexp
+      # only filters which node kernels get a build/load; each match still builds a
+      # per-kernel image via ${KERNEL_FULL_VERSION}. Use a catch-all so DualReplica
+      # nodes are not skipped for arch (aarch64, …) or RHEL flavor postfixes (+rt, …).
       kernelMappings:
-        - regexp: '^.*\.x86_64$'
+        - regexp: '^.+$'
           containerImage: "image-registry.openshift-image-registry.svc:5000/openshift-kmm/drbd_compat_kmod:\${KERNEL_FULL_VERSION}-drbd-${drbd_tag_frag}"
           build:
             dockerfileConfigMap:
