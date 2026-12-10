@@ -1225,6 +1225,9 @@ func Test_setRotatingServiceKeyType(t *testing.T) {
 						cipherSet = true
 						return "", nil
 					}
+					if isCommand(append([]string{command}, args...), "ceph", "health", "unmute") {
+						return "", nil
+					}
 					return "", fmt.Errorf("unexpected command %q %v", command, args)
 				},
 			}

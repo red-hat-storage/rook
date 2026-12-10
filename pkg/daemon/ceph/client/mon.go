@@ -64,7 +64,6 @@ type CipherEntry struct {
 
 // MonDump represents the response from a mon dump
 type MonDump struct {
-<<<<<<< HEAD
 	StretchMode       bool           `json:"stretch_mode"`
 	ElectionStrategy  int            `json:"election_strategy"`
 	FSID              string         `json:"fsid"`
@@ -74,15 +73,7 @@ type MonDump struct {
 	AuthServiceCipher struct {
 		Name string `json:"name"`
 	} `json:"auth_service_cipher"`
-=======
-	StretchMode        bool           `json:"stretch_mode"`
-	ElectionStrategy   int            `json:"election_strategy"`
-	FSID               string         `json:"fsid"`
-	Mons               []MonDumpEntry `json:"mons"`
-	Quorum             []int          `json:"quorum"`
-	TiebreakerMon      string         `json:"tiebreaker_mon"`
-	AuthAllowedCiphers []CipherEntry  `json:"auth_allowed_ciphers"`
->>>>>>> upstream/master
+	AuthAllowedCiphers []CipherEntry `json:"auth_allowed_ciphers"`
 }
 
 type MonDumpEntry struct {
