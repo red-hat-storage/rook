@@ -102,7 +102,7 @@ subjects:
     name: rook-ceph-cmd-reporter
     namespace: {{ .Release.Namespace }} # namespace:cluster
 ---
-# Allow the osd purge job to run in this namespace
+# Allow the osd purge job to run within the cluster namespace
 kind: RoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
