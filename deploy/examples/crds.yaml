@@ -512,6 +512,22 @@ spec:
                         - 1Mi
                       pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                       x-kubernetes-int-or-string: true
+                    technique:
+                      description: |-
+                        The erasure code technique. isa supports reed_sol_van and cauchy; jerasure supports the rest.
+                        If absent, the technique of the cluster's default erasure code profile is used.
+                        Ceph can't change the technique of an existing pool, so choose it when you create the pool.
+                        Changing it later leaves the pool as it is, and Rook reports an error until it's changed back.
+                      enum:
+                        - reed_sol_van
+                        - cauchy
+                        - reed_sol_r6_op
+                        - cauchy_orig
+                        - cauchy_good
+                        - liberation
+                        - blaum_roth
+                        - liber8tion
+                      type: string
                   required:
                     - codingChunks
                     - dataChunks
@@ -685,7 +701,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -1019,7 +1036,7 @@ spec:
                         type: object
                       type: array
                     metadataFilters:
-                      description: Filters based on the object's metadata
+                      description: 'NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/18360.'
                       items:
                         description: NotificationFilterRule represents a single rule in the Notification Filter spec
                         properties:
@@ -1036,7 +1053,7 @@ spec:
                         type: object
                       type: array
                     tagFilters:
-                      description: Filters based on the object's tags
+                      description: 'NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/18360.'
                       items:
                         description: NotificationFilterRule represents a single rule in the Notification Filter spec
                         properties:
@@ -1451,7 +1468,7 @@ spec:
                           enum:
                             - aes
                             - aes256k
-                          maxLength: 7
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -1489,7 +1506,8 @@ spec:
                       description: |-
                         KeyType identifies the CephX key type for the current generation's keys, if known.
                         If unknown, the value will be empty.
-                      maxLength: 7
+                        If multiple types are found, "Multiple" is shown; this is generally an error.
+                      maxLength: 8
                       minLength: 3
                       type: string
                   type: object
@@ -1789,10 +1807,10 @@ spec:
                   nullable: true
                   properties:
                     machineDisruptionBudgetNamespace:
-                      description: Deprecated. Namespace to look for MDBs by the machineDisruptionBudgetController
+                      description: 'NOT IMPLEMENTED: This setting has no effect.'
                       type: string
                     manageMachineDisruptionBudgets:
-                      description: Deprecated. This enables management of machinedisruptionbudgets.
+                      description: 'NOT IMPLEMENTED: This setting has no effect.'
                       type: boolean
                     managePodBudgets:
                       description: This enables management of poddisruptionbudgets
@@ -1805,7 +1823,7 @@ spec:
                       format: int64
                       type: integer
                     pgHealthCheckTimeout:
-                      description: 'DEPRECATED: PGHealthCheckTimeout is no longer implemented'
+                      description: 'NOT IMPLEMENTED: This setting has no effect.'
                       format: int64
                       type: integer
                     pgHealthyRegex:
@@ -3148,6 +3166,98 @@ spec:
                     interval:
                       description: Interval determines prometheus scrape interval
                       type: string
+                    metricRelabelings:
+                      description: |-
+                        MetricRelabelings are metric relabeling rules applied to the samples scraped by the mgr
+                        and Ceph exporter ServiceMonitors. As with Relabelings, one invalid rule stops the
+                        scraping of both ServiceMonitors.
+                      items:
+                        description: |-
+                          RelabelConfig allows dynamic rewriting of the label set for targets, alerts,
+                          scraped samples and remote write samples.
+
+                          More info: https://prometheus.io/docs/prometheus/latest/configuration/configuration/#relabel_config
+                        properties:
+                          action:
+                            default: replace
+                            description: |-
+                              action to perform based on the regex matching.
+
+                              `Uppercase` and `Lowercase` actions require Prometheus >= v2.36.0.
+                              `DropEqual` and `KeepEqual` actions require Prometheus >= v2.41.0.
+
+                              Default: "Replace"
+                            enum:
+                              - replace
+                              - Replace
+                              - keep
+                              - Keep
+                              - drop
+                              - Drop
+                              - hashmod
+                              - HashMod
+                              - labelmap
+                              - LabelMap
+                              - labeldrop
+                              - LabelDrop
+                              - labelkeep
+                              - LabelKeep
+                              - lowercase
+                              - Lowercase
+                              - uppercase
+                              - Uppercase
+                              - keepequal
+                              - KeepEqual
+                              - dropequal
+                              - DropEqual
+                            type: string
+                          modulus:
+                            description: |-
+                              modulus to take of the hash of the source label values.
+
+                              Only applicable when the action is `HashMod`.
+                            format: int64
+                            minimum: 0
+                            type: integer
+                          regex:
+                            description: regex defines the regular expression against which the extracted value is matched.
+                            type: string
+                          replacement:
+                            description: |-
+                              replacement value against which a Replace action is performed if the
+                              regular expression matches.
+
+                              Regex capture groups are available.
+                            type: string
+                          separator:
+                            description: separator defines the string between concatenated SourceLabels.
+                            type: string
+                          sourceLabels:
+                            description: |-
+                              sourceLabels defines the source labels select values from existing labels. Their content is
+                              concatenated using the configured Separator and matched against the
+                              configured regular expression.
+                            items:
+                              description: |-
+                                LabelName is a valid Prometheus label name.
+                                For Prometheus 3.x, a label name is valid if it contains UTF-8 characters.
+                                For Prometheus 2.x, a label name is only valid if it contains ASCII characters, letters, numbers, as well as underscores.
+                              type: string
+                            type: array
+                          targetLabel:
+                            description: |-
+                              targetLabel defines the label to which the resulting string is written in a replacement.
+
+                              It is mandatory for `Replace`, `HashMod`, `Lowercase`, `Uppercase`,
+                              `KeepEqual` and `DropEqual` actions.
+
+                              Regex capture groups are available.
+                            type: string
+                        type: object
+                      maxItems: 100
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: atomic
                     metricsDisabled:
                       description: |-
                         Whether to disable the metrics reported by Ceph. If false, the prometheus mgr module and Ceph exporter are enabled.
@@ -3228,6 +3338,112 @@ spec:
                       maximum: 65535
                       minimum: 0
                       type: integer
+                    relabelings:
+                      description: |-
+                        Relabelings are target relabeling rules for the mgr and Ceph exporter ServiceMonitors.
+                        They are appended after Rook's own relabeling rules, so they can override labels that
+                        Rook sets, such as the cluster label. When relabeling cluster, keep the value unique per
+                        CephCluster if several CephClusters share a Prometheus or its alert rules, for example by
+                        including the namespace, because Rook's alert rules use cluster to tell CephClusters apart.
+                        prometheus-operator ignores a ServiceMonitor that carries a rule it rejects, so one invalid
+                        rule stops the scraping of both ServiceMonitors.
+                      items:
+                        description: |-
+                          RelabelConfig allows dynamic rewriting of the label set for targets, alerts,
+                          scraped samples and remote write samples.
+
+                          More info: https://prometheus.io/docs/prometheus/latest/configuration/configuration/#relabel_config
+                        properties:
+                          action:
+                            default: replace
+                            description: |-
+                              action to perform based on the regex matching.
+
+                              `Uppercase` and `Lowercase` actions require Prometheus >= v2.36.0.
+                              `DropEqual` and `KeepEqual` actions require Prometheus >= v2.41.0.
+
+                              Default: "Replace"
+                            enum:
+                              - replace
+                              - Replace
+                              - keep
+                              - Keep
+                              - drop
+                              - Drop
+                              - hashmod
+                              - HashMod
+                              - labelmap
+                              - LabelMap
+                              - labeldrop
+                              - LabelDrop
+                              - labelkeep
+                              - LabelKeep
+                              - lowercase
+                              - Lowercase
+                              - uppercase
+                              - Uppercase
+                              - keepequal
+                              - KeepEqual
+                              - dropequal
+                              - DropEqual
+                            type: string
+                          modulus:
+                            description: |-
+                              modulus to take of the hash of the source label values.
+
+                              Only applicable when the action is `HashMod`.
+                            format: int64
+                            minimum: 0
+                            type: integer
+                          regex:
+                            description: regex defines the regular expression against which the extracted value is matched.
+                            type: string
+                          replacement:
+                            description: |-
+                              replacement value against which a Replace action is performed if the
+                              regular expression matches.
+
+                              Regex capture groups are available.
+                            type: string
+                          separator:
+                            description: separator defines the string between concatenated SourceLabels.
+                            type: string
+                          sourceLabels:
+                            description: |-
+                              sourceLabels defines the source labels select values from existing labels. Their content is
+                              concatenated using the configured Separator and matched against the
+                              configured regular expression.
+                            items:
+                              description: |-
+                                LabelName is a valid Prometheus label name.
+                                For Prometheus 3.x, a label name is valid if it contains UTF-8 characters.
+                                For Prometheus 2.x, a label name is only valid if it contains ASCII characters, letters, numbers, as well as underscores.
+                              type: string
+                            type: array
+                          targetLabel:
+                            description: |-
+                              targetLabel defines the label to which the resulting string is written in a replacement.
+
+                              It is mandatory for `Replace`, `HashMod`, `Lowercase`, `Uppercase`,
+                              `KeepEqual` and `DropEqual` actions.
+
+                              Regex capture groups are available.
+                            type: string
+                        type: object
+                      maxItems: 100
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: atomic
+                    scrapeClass:
+                      description: |-
+                        ScrapeClass is the scrape class of the mgr and Ceph exporter ServiceMonitors. It must
+                        name a scrape class defined on every Prometheus resource that selects the ServiceMonitors;
+                        a Prometheus that does not define it ignores them. A scrape class's own relabeling rules
+                        run before Rook's, so they cannot change the cluster label. When unset, the Prometheus
+                        resource's default scrape class applies, if it defines one.
+                      maxLength: 253
+                      minLength: 1
+                      type: string
                     scrapeTimeoutSeconds:
                       description: |-
                         ScrapeTimeoutSeconds determines the timeout of a prometheus scrape, in seconds. It must
@@ -3998,7 +4214,7 @@ spec:
                             enum:
                               - aes
                               - aes256k
-                            maxLength: 7
+                            maxLength: 8
                             minLength: 3
                             type: string
                           maxItems: 2
@@ -4057,7 +4273,7 @@ spec:
                               enum:
                                 - aes
                                 - aes256k
-                              maxLength: 7
+                              maxLength: 8
                               minLength: 3
                               type: string
                           type: object
@@ -4104,7 +4320,7 @@ spec:
                               enum:
                                 - aes
                                 - aes256k
-                              maxLength: 7
+                              maxLength: 8
                               minLength: 3
                               type: string
                           type: object
@@ -4153,7 +4369,7 @@ spec:
                               enum:
                                 - aes
                                 - aes256k
-                              maxLength: 7
+                              maxLength: 8
                               minLength: 3
                               type: string
                           type: object
@@ -4375,7 +4591,7 @@ spec:
                             description: Whether to consume all the storage devices found on a machine
                             type: boolean
                           volumeClaimTemplates:
-                            description: PersistentVolumeClaims to use as storage
+                            description: 'NOT IMPLEMENTED: This setting has no effect. Use storageClassDeviceSets[].volumeClaimTemplates to back OSDs with PVCs.'
                             items:
                               description: VolumeClaimTemplate is a simplified version of K8s corev1's PVC. It has no type meta or status.
                               properties:
@@ -4605,6 +4821,20 @@ spec:
                       format: int32
                       minimum: 1
                       type: integer
+                    osdUpdateFailureDomain:
+                      description: |-
+                        The CRUSH bucket type (e.g. "host" or "rack") that OSDs updated in parallel must share.
+                        Ceph may report OSDs outside the failure domain of the OSD being updated as ok-to-stop;
+                        setting this restricts each batch of updates to OSDs within a single bucket of this type.
+                        If an OSD has no bucket of this type above it in the CRUSH tree, it is updated on its own.
+                        If unset, the minimum failure domain of the pools defined by CephBlockPools, CephFilesystems
+                        and CephObjectStores is used, which is also the failure domain that the OSD PDBs allow to be
+                        disrupted, with "osd" counted as "host"; OSDs not in a single bucket of that type are then
+                        only updated with the OSDs on their host.
+                        Set it to "root" to only restrict each batch to a single CRUSH root.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
                     scheduleAlways:
                       description: Whether to always schedule OSDs on a node even if the node is not currently schedulable or ready
                       type: boolean
@@ -4615,7 +4845,7 @@ spec:
                           config:
                             additionalProperties:
                               type: string
-                            description: Provider-specific device configuration
+                            description: 'NOT IMPLEMENTED: This setting has no effect.'
                             nullable: true
                             type: object
                             x-kubernetes-preserve-unknown-fields: true
@@ -5975,7 +6205,7 @@ spec:
                     useAllNodes:
                       type: boolean
                     volumeClaimTemplates:
-                      description: PersistentVolumeClaims to use as storage
+                      description: 'NOT IMPLEMENTED: This setting has no effect. Use storageClassDeviceSets[].volumeClaimTemplates to back OSDs with PVCs.'
                       items:
                         description: VolumeClaimTemplate is a simplified version of K8s corev1's PVC. It has no type meta or status.
                         properties:
@@ -6330,10 +6560,26 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
+                    allowedCiphers:
+                      description: |-
+                        AllowedCiphers reports the CephX ciphers that Ceph is configured to support.
+                        Output type is a string rather than CephxKeyType so that Rook can output Ceph's reported
+                        support even when the reported type is unknown to Rook.
+                        An empty value means the allowed ciphers are unknown, likely a Ceph cluster that does not
+                        support the AES256K cipher/type.
+                      items:
+                        maxLength: 32
+                        minLength: 1
+                        type: string
+                      maxItems: 8
+                      minItems: 0
+                      type: array
+                      x-kubernetes-list-type: set
                     cephExporter:
                       description: Ceph Exporter represents the cephx key rotation status of the ceph exporter daemon
                       properties:
@@ -6359,7 +6605,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6388,7 +6635,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6417,7 +6665,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                         priorKeyCount:
@@ -6449,7 +6698,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6478,7 +6728,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6507,7 +6758,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -6536,7 +6788,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -7923,7 +8176,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -8110,6 +8364,22 @@ spec:
                               - 1Mi
                             pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                             x-kubernetes-int-or-string: true
+                          technique:
+                            description: |-
+                              The erasure code technique. isa supports reed_sol_van and cauchy; jerasure supports the rest.
+                              If absent, the technique of the cluster's default erasure code profile is used.
+                              Ceph can't change the technique of an existing pool, so choose it when you create the pool.
+                              Changing it later leaves the pool as it is, and Rook reports an error until it's changed back.
+                            enum:
+                              - reed_sol_van
+                              - cauchy
+                              - reed_sol_r6_op
+                              - cauchy_orig
+                              - cauchy_good
+                              - liberation
+                              - blaum_roth
+                              - liber8tion
+                            type: string
                         required:
                           - codingChunks
                           - dataChunks
@@ -8339,6 +8609,22 @@ spec:
                             - 1Mi
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        technique:
+                          description: |-
+                            The erasure code technique. isa supports reed_sol_van and cauchy; jerasure supports the rest.
+                            If absent, the technique of the cluster's default erasure code profile is used.
+                            Ceph can't change the technique of an existing pool, so choose it when you create the pool.
+                            Changing it later leaves the pool as it is, and Rook reports an error until it's changed back.
+                          enum:
+                            - reed_sol_van
+                            - cauchy
+                            - reed_sol_r6_op
+                            - cauchy_orig
+                            - cauchy_good
+                            - liberation
+                            - blaum_roth
+                            - liber8tion
+                          type: string
                       required:
                         - codingChunks
                         - dataChunks
@@ -9534,7 +9820,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -12154,7 +12441,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -13101,7 +13389,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -13544,7 +13833,7 @@ spec:
                           description: Create new users in their own tenants of the same name. Possible values are true, false, swift and s3. The latter have the effect of splitting the identity space such that only the indicated protocol will use implicit tenants.
                           type: string
                         revocationInterval:
-                          description: The number of seconds between token revocation checks.
+                          description: 'NOT IMPLEMENTED: This setting has no effect.'
                           nullable: true
                           type: integer
                         serviceUserSecretName:
@@ -13653,6 +13942,22 @@ spec:
                             - 1Mi
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        technique:
+                          description: |-
+                            The erasure code technique. isa supports reed_sol_van and cauchy; jerasure supports the rest.
+                            If absent, the technique of the cluster's default erasure code profile is used.
+                            Ceph can't change the technique of an existing pool, so choose it when you create the pool.
+                            Changing it later leaves the pool as it is, and Rook reports an error until it's changed back.
+                          enum:
+                            - reed_sol_van
+                            - cauchy
+                            - reed_sol_r6_op
+                            - cauchy_orig
+                            - cauchy_good
+                            - liberation
+                            - blaum_roth
+                            - liber8tion
+                          type: string
                       required:
                         - codingChunks
                         - dataChunks
@@ -15407,6 +15712,22 @@ spec:
                             - 1Mi
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        technique:
+                          description: |-
+                            The erasure code technique. isa supports reed_sol_van and cauchy; jerasure supports the rest.
+                            If absent, the technique of the cluster's default erasure code profile is used.
+                            Ceph can't change the technique of an existing pool, so choose it when you create the pool.
+                            Changing it later leaves the pool as it is, and Rook reports an error until it's changed back.
+                          enum:
+                            - reed_sol_van
+                            - cauchy
+                            - reed_sol_r6_op
+                            - cauchy_orig
+                            - cauchy_good
+                            - liberation
+                            - blaum_roth
+                            - liber8tion
+                          type: string
                       required:
                         - codingChunks
                         - dataChunks
@@ -15781,7 +16102,7 @@ spec:
                                     Name is the StorageClass name. Ceph allows arbitrary name for StorageClasses,
                                     however most clients/libs insist on AWS names so it is recommended to use
                                     one of the valid x-amz-storage-class values for better compatibility:
-                                    REDUCED_REDUNDANCY | STANDARD_IA | ONEZONE_IA | INTELLIGENT_TIERING | GLACIER | DEEP_ARCHIVE | OUTPOSTS | GLACIER_IR | SNOW | EXPRESS_ONEZONE
+                                    REDUCED_REDUNDANCY | STANDARD_IA | ONEZONE_IA | INTELLIGENT_TIERING | GLACIER | DEEP_ARCHIVE | OUTPOSTS | GLACIER_IR | SNOW | EXPRESS_ONEZONE | FSX_OPENZFS | FSX_ONTAP | AWS_BACKUP_WARM | AWS_BACKUP_LOW_COST_WARM
                                     See AWS docs: https://aws.amazon.com/de/s3/storage-classes/
                                   minLength: 1
                                   pattern: ^[a-zA-Z0-9._/-]+$
@@ -15790,7 +16111,7 @@ spec:
                                 - dataPoolName
                                 - name
                               type: object
-                            maxItems: 10
+                            maxItems: 32
                             type: array
                         required:
                           - dataPoolName
@@ -15799,7 +16120,7 @@ spec:
                         type: object
                       type: array
                     preserveRadosNamespaceDataOnDelete:
-                      description: Whether the RADOS namespaces should be preserved on deletion of the object store
+                      description: 'NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/13921.'
                       type: boolean
                   type: object
                 zone:
@@ -15846,7 +16167,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object
@@ -16635,6 +16957,22 @@ spec:
                             - 1Mi
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        technique:
+                          description: |-
+                            The erasure code technique. isa supports reed_sol_van and cauchy; jerasure supports the rest.
+                            If absent, the technique of the cluster's default erasure code profile is used.
+                            Ceph can't change the technique of an existing pool, so choose it when you create the pool.
+                            Changing it later leaves the pool as it is, and Rook reports an error until it's changed back.
+                          enum:
+                            - reed_sol_van
+                            - cauchy
+                            - reed_sol_r6_op
+                            - cauchy_orig
+                            - cauchy_good
+                            - liberation
+                            - blaum_roth
+                            - liber8tion
+                          type: string
                       required:
                         - codingChunks
                         - dataChunks
@@ -16859,6 +17197,22 @@ spec:
                             - 1Mi
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        technique:
+                          description: |-
+                            The erasure code technique. isa supports reed_sol_van and cauchy; jerasure supports the rest.
+                            If absent, the technique of the cluster's default erasure code profile is used.
+                            Ceph can't change the technique of an existing pool, so choose it when you create the pool.
+                            Changing it later leaves the pool as it is, and Rook reports an error until it's changed back.
+                          enum:
+                            - reed_sol_van
+                            - cauchy
+                            - reed_sol_r6_op
+                            - cauchy_orig
+                            - cauchy_good
+                            - liberation
+                            - blaum_roth
+                            - liber8tion
+                          type: string
                       required:
                         - codingChunks
                         - dataChunks
@@ -17072,7 +17426,7 @@ spec:
                                     Name is the StorageClass name. Ceph allows arbitrary name for StorageClasses,
                                     however most clients/libs insist on AWS names so it is recommended to use
                                     one of the valid x-amz-storage-class values for better compatibility:
-                                    REDUCED_REDUNDANCY | STANDARD_IA | ONEZONE_IA | INTELLIGENT_TIERING | GLACIER | DEEP_ARCHIVE | OUTPOSTS | GLACIER_IR | SNOW | EXPRESS_ONEZONE
+                                    REDUCED_REDUNDANCY | STANDARD_IA | ONEZONE_IA | INTELLIGENT_TIERING | GLACIER | DEEP_ARCHIVE | OUTPOSTS | GLACIER_IR | SNOW | EXPRESS_ONEZONE | FSX_OPENZFS | FSX_ONTAP | AWS_BACKUP_WARM | AWS_BACKUP_LOW_COST_WARM
                                     See AWS docs: https://aws.amazon.com/de/s3/storage-classes/
                                   minLength: 1
                                   pattern: ^[a-zA-Z0-9._/-]+$
@@ -17081,7 +17435,7 @@ spec:
                                 - dataPoolName
                                 - name
                               type: object
-                            maxItems: 10
+                            maxItems: 32
                             type: array
                         required:
                           - dataPoolName
@@ -17090,7 +17444,7 @@ spec:
                         type: object
                       type: array
                     preserveRadosNamespaceDataOnDelete:
-                      description: Whether the RADOS namespaces should be preserved on deletion of the object store
+                      description: 'NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/13921.'
                       type: boolean
                   type: object
                 zoneGroup:
@@ -17826,7 +18180,8 @@ spec:
                           description: |-
                             KeyType identifies the CephX key type for the current generation's keys, if known.
                             If unknown, the value will be empty.
-                          maxLength: 7
+                            If multiple types are found, "Multiple" is shown; this is generally an error.
+                          maxLength: 8
                           minLength: 3
                           type: string
                       type: object

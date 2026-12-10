@@ -28,14 +28,17 @@ if [ "$ENCRYPTED" == "true" ] ; then
 	LOCKBOX_KEYRING_FILE="$OSD_DATA_DIR"/lockbox.keyring
 	LOCKBOX_USER=client.osd-lockbox."$OSD_UUID"
 
+	# mktemp creates the file readable only by its owner, and mv keeps that mode on the keyring,
+	# which is in a directory on the host
+	LOCKBOX_KEYRING_TMP="$(mktemp)"
 	if ! ceph --name client.admin auth get-or-create "$LOCKBOX_USER" \
 			mon 'allow command "config-key get" with key="dm-crypt/osd/'"$OSD_UUID"'/luks"' \
-			--keyring /etc/ceph/admin-keyring-store/keyring > /tmp/lockbox.keyring; then
+			--keyring /etc/ceph/admin-keyring-store/keyring > "$LOCKBOX_KEYRING_TMP"; then
 		echo "failed to get latest cephx lockbox key for OSD. continuing OSD startup using on-disk key" >/dev/stderr
 		# allowing OSD to attempt to start could avoid full OSD outage due to mon/system issues
 	else
 		echo "got latest cephx lockbox key for OSD successfully. updating on-disk key" >/dev/stderr
-		mv /tmp/lockbox.keyring "$LOCKBOX_KEYRING_FILE"
+		mv "$LOCKBOX_KEYRING_TMP" "$LOCKBOX_KEYRING_FILE"
 	fi
 fi
 
@@ -115,7 +118,7 @@ else
 		python3 -c "
 import sys, json
 for _, info in json.load(sys.stdin).items():
-	if info['osd_id'] == $OSD_ID:
+	if info.get('osd_id') == $OSD_ID:
 		print(info['device'], end='')
 		print('found device: ' + info['device'], file=sys.stderr) # log the disk we found to stderr
 		sys.exit(0)  # don't keep processing once the disk is found
