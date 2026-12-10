@@ -739,7 +739,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object
