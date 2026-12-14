@@ -36,6 +36,7 @@ import (
 	oposd "github.com/rook/rook/pkg/operator/ceph/cluster/osd"
 	"github.com/rook/rook/pkg/operator/ceph/cluster/osd/config"
 	"github.com/rook/rook/pkg/util/display"
+	"github.com/rook/rook/pkg/util/log"
 	"github.com/rook/rook/pkg/util/sys"
 )
 
@@ -407,9 +408,9 @@ func (a *OsdAgent) initializeBlockPVC(context *clusterd.Context, devices *Device
 				}
 
 				// Return failure
-				return "", "", "", errors.Wrapf(err, "failed to run ceph-volume. %s. debug logs below:\n%s", op, cvLog)
+				return "", "", "", errors.Wrapf(err, "failed to run ceph-volume. %s. debug logs below:\n%s", redactCephVolumeOutput(op), cvLog)
 			}
-			logger.Infof("%v", op)
+			logger.Infof("%v", redactCephVolumeOutput(op))
 			if !isEncrypted {
 				blockPath = deviceArg
 			} else {
@@ -673,9 +674,9 @@ func (a *OsdAgent) initializeDevicesRawMode(context *clusterd.Context, devices *
 				}
 
 				// Return failure
-				return nil, errors.Wrapf(err, "failed to run ceph-volume raw command. %s", op) // fail return here as validation provided by ceph-volume
+				return nil, errors.Wrapf(err, "failed to run ceph-volume raw command. %s", redactCephVolumeOutput(op)) // fail return here as validation provided by ceph-volume
 			}
-			logger.Infof("%v", op)
+			logger.Infof("%v", redactCephVolumeOutput(op))
 			preparedDevices = append(preparedDevices, deviceArg)
 		} else {
 			logger.Infof("skipping device %q with osd %d already configured", deviceArg, device.Data)
@@ -693,7 +694,8 @@ func (a *OsdAgent) initializeDevicesLVMMode(context *clusterd.Context, devices *
 	}
 
 	// Use stdbuf to capture the python output buffer such that we can write to the pod log as the logging happens
-	// instead of using the default buffering that will log everything after ceph-volume exits
+	// instead of using the default buffering that will log everything after ceph-volume exits. That holds for
+	// the reports only: the output of a prepare is captured, so that it is redacted before it is logged.
 	baseCommand := "stdbuf"
 	baseArgs := []string{"-oL", cephVolumeCmd, "--log-path", logPath, "lvm", "batch", "--prepare", storeFlag, "--yes"}
 	if a.storeConfig.EncryptedDevice {
@@ -844,7 +846,7 @@ func (a *OsdAgent) initializeDevicesLVMMode(context *clusterd.Context, devices *
 				}
 
 				// execute ceph-volume immediately with the device-specific setting instead of batching up multiple devices together
-				if err := context.Executor.ExecuteCommand(baseCommand, immediateExecuteArgs...); err != nil {
+				if err := runLVMPrepare(context, baseCommand, immediateExecuteArgs...); err != nil {
 					cvLog := readCVLogContent(filepath.Join(cephVolumeTmpLogDir, "ceph-volume.log"))
 					if cvLog != "" {
 						logger.Errorf("%s", cvLog)
@@ -973,12 +975,24 @@ func (a *OsdAgent) initializeDevicesLVMMode(context *clusterd.Context, devices *
 		}
 
 		// execute ceph-volume batching up multiple devices
-		if err := context.Executor.ExecuteCommand(baseCommand, mdArgs...); err != nil {
+		if err := runLVMPrepare(context, baseCommand, mdArgs...); err != nil {
 			return errors.Wrap(err, "failed ceph-volume") // fail return here as validation provided by ceph-volume
 		}
 	}
 
 	return nil
+}
+
+// runLVMPrepare runs a ceph-volume prepare and logs its output when it exits, whether or not it
+// failed. ExecuteCommand would stream the output to the log as it is written, and ceph-volume echoes
+// the output of a command that fails, which can carry a secret.
+func runLVMPrepare(context *clusterd.Context, command string, args ...string) error {
+	op, err := context.Executor.ExecuteCommandWithCombinedOutput(command, args...)
+	if op != "" {
+		logger.Infof("%s", redactCephVolumeOutput(op))
+	}
+
+	return err
 }
 
 // findDeviceClass returns the CR-declared deviceClass for the OSD, or "" if not found.
@@ -1084,10 +1098,13 @@ func unmountDevice(context *clusterd.Context, devicePath string) error {
 	return nil
 }
 
-// WipeDevicesFromOtherClusters wipes the OSD backed disks if they have metadata from a different ceph cluster.
-// The wiped disks can then be used to prepare OSDs for the current ceph cluster.
+// WipeDevicesFromOtherClusters wipes eligible devices containing metadata
+// from another Ceph cluster or an interrupted OSD preparation attempt,
+// allowing them to be reused for OSD preparation in the current cluster.
 func (a *OsdAgent) WipeDevicesFromOtherClusters(context *clusterd.Context) error {
 	args := []string{"raw", "list", "--format", "json"}
+
+	_ = log.LogAsJSON(logger.Debugf, "Devices", context.Devices)
 
 	result, err := callCephVolume(context, args...)
 	if err != nil {
@@ -1108,7 +1125,6 @@ func (a *OsdAgent) WipeDevicesFromOtherClusters(context *clusterd.Context) error
 		if err != nil {
 			return errors.Wrapf(err, "failed to clean up encrypted disks from other clusters")
 		}
-		return nil
 	}
 
 	for _, existingOSD := range existingOSDs {
@@ -1150,7 +1166,7 @@ func (a *OsdAgent) WipeDevicesFromOtherClusters(context *clusterd.Context) error
 		}
 	}
 
-	return nil
+	return a.wipeIncompleteOSDDeviceOnPVC(context, existingOSDs)
 }
 
 func wipeEncryptedDevicesFromOtherClusters(context *clusterd.Context, currentClusterFSID string) error {
@@ -1346,7 +1362,8 @@ func readCVLogContent(cvLogFilePath string) string {
 		return ""
 	}
 
-	return string(b)
+	// every caller prints the log, and it holds whatever secrets ceph-volume put on a command line
+	return redactCephVolumeOutput(string(b))
 }
 
 // GetCephVolumeRawOSDs lists OSDs prepared with raw mode.
@@ -1609,19 +1626,25 @@ func GetCephVolumeRawOSDs(context *clusterd.Context, clusterInfo *client.Cluster
 }
 
 // the ceph-volume list and zap output reports the cephx lockbox secret of every encrypted OSD, both
-// as a json tag map and as the raw lv_tags string, and none of it belongs in a pod log
+// as a json tag map and as the raw lv_tags string, and ceph-volume before v22 logs every command it
+// runs at INFO, among them the lvchange that sets that tag and the ceph-authtool that writes an OSD
+// keyring. None of it belongs in a pod log.
 var (
 	lockboxSecretTagRegex = regexp.MustCompile(`("ceph\.cephx_lockbox_secret"\s*:\s*")[^"]*(")`)
-	// a negated class matches a newline, so the end of the line has to terminate the secret
-	// explicitly: in line-oriented output such as "lvm zap" a secret that ends a line would
-	// otherwise consume everything up to the next comma or quote, taking the diagnostics with it
-	lockboxSecretLVTagRegex = regexp.MustCompile(`(ceph\.cephx_lockbox_secret=)[^,"\n]*`)
+	// a negated class matches whitespace, so whitespace has to terminate the secret explicitly: a
+	// secret that ends a line of "lvm zap" output, or that a logged lvchange follows with its next
+	// --addtag, would otherwise consume everything up to the next comma or quote
+	lockboxSecretLVTagRegex = regexp.MustCompile(`(ceph\.cephx_lockbox_secret=)[^,"\s]*`)
+	// a cephx key wherever it appears: base64 of a key type, a creation time, a length and the
+	// secret, 40 characters for an AES key (type 1) and 60 for an AES-256 key (type 2)
+	cephxKeyRegex = regexp.MustCompile(`\bAQ[A-Za-z0-9+/]{36}==|\bAg[A-Za-z0-9+/]{57}=`)
 )
 
 func redactCephVolumeOutput(output string) string {
 	output = lockboxSecretTagRegex.ReplaceAllString(output, "${1}*****${2}")
+	output = lockboxSecretLVTagRegex.ReplaceAllString(output, "${1}*****")
 
-	return lockboxSecretLVTagRegex.ReplaceAllString(output, "${1}*****")
+	return cephxKeyRegex.ReplaceAllString(output, "*****")
 }
 
 func callCephVolume(context *clusterd.Context, args ...string) (string, error) {
@@ -1647,7 +1670,7 @@ func callCephVolume(context *clusterd.Context, args ...string) (string, error) {
 		cvLog := readCVLogContent(filepath.Join(cephVolumeTmpLogDir, "ceph-volume.log"))
 		logger.Errorf("%s", redactCephVolumeOutput(co))
 		if cvLog != "" {
-			logger.Errorf("%s", redactCephVolumeOutput(cvLog))
+			logger.Errorf("%s", cvLog)
 		}
 
 		return "", errors.Wrapf(err, "failed ceph-volume call (see ceph-volume log above for more details)")

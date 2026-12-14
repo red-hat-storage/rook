@@ -977,6 +977,56 @@ spec:
                     type: integer
                   interval:
                     type: string
+                  metricRelabelings:
+                    items:
+                      properties:
+                        action:
+                          default: replace
+                          enum:
+                          - replace
+                          - Replace
+                          - keep
+                          - Keep
+                          - drop
+                          - Drop
+                          - hashmod
+                          - HashMod
+                          - labelmap
+                          - LabelMap
+                          - labeldrop
+                          - LabelDrop
+                          - labelkeep
+                          - LabelKeep
+                          - lowercase
+                          - Lowercase
+                          - uppercase
+                          - Uppercase
+                          - keepequal
+                          - KeepEqual
+                          - dropequal
+                          - DropEqual
+                          type: string
+                        modulus:
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        regex:
+                          type: string
+                        replacement:
+                          type: string
+                        separator:
+                          type: string
+                        sourceLabels:
+                          items:
+                            type: string
+                          type: array
+                        targetLabel:
+                          type: string
+                      type: object
+                    maxItems: 100
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
                   metricsDisabled:
                     type: boolean
                   metricsTLS:
@@ -1023,6 +1073,60 @@ spec:
                     maximum: 65535
                     minimum: 0
                     type: integer
+                  relabelings:
+                    items:
+                      properties:
+                        action:
+                          default: replace
+                          enum:
+                          - replace
+                          - Replace
+                          - keep
+                          - Keep
+                          - drop
+                          - Drop
+                          - hashmod
+                          - HashMod
+                          - labelmap
+                          - LabelMap
+                          - labeldrop
+                          - LabelDrop
+                          - labelkeep
+                          - LabelKeep
+                          - lowercase
+                          - Lowercase
+                          - uppercase
+                          - Uppercase
+                          - keepequal
+                          - KeepEqual
+                          - dropequal
+                          - DropEqual
+                          type: string
+                        modulus:
+                          format: int64
+                          minimum: 0
+                          type: integer
+                        regex:
+                          type: string
+                        replacement:
+                          type: string
+                        separator:
+                          type: string
+                        sourceLabels:
+                          items:
+                            type: string
+                          type: array
+                        targetLabel:
+                          type: string
+                      type: object
+                    maxItems: 100
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  scrapeClass:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
                   scrapeTimeoutSeconds:
                     format: int64
                     minimum: 1
@@ -1680,7 +1784,7 @@ spec:
                           enum:
                           - aes
                           - aes256k
-                          maxLength: 7
+                          maxLength: 8
                           minLength: 3
                           type: string
                         maxItems: 2
@@ -1711,7 +1815,7 @@ spec:
                             enum:
                             - aes
                             - aes256k
-                            maxLength: 7
+                            maxLength: 8
                             minLength: 3
                             type: string
                         type: object
@@ -1738,7 +1842,7 @@ spec:
                             enum:
                             - aes
                             - aes256k
-                            maxLength: 7
+                            maxLength: 8
                             minLength: 3
                             type: string
                         type: object
@@ -1765,7 +1869,7 @@ spec:
                             enum:
                             - aes
                             - aes256k
-                            maxLength: 7
+                            maxLength: 8
                             minLength: 3
                             type: string
                         type: object
@@ -2044,6 +2148,10 @@ spec:
                     format: int32
                     minimum: 1
                     type: integer
+                  osdUpdateFailureDomain:
+                    maxLength: 63
+                    minLength: 1
+                    type: string
                   scheduleAlways:
                     type: boolean
                   storageClassDeviceSets:
@@ -3468,10 +3576,19 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object
+                  allowedCiphers:
+                    items:
+                      maxLength: 32
+                      minLength: 1
+                      type: string
+                    maxItems: 8
+                    minItems: 0
+                    type: array
+                    x-kubernetes-list-type: set
                   cephExporter:
                     properties:
                       keyCephVersion:
@@ -3480,7 +3597,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object
@@ -3492,7 +3609,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object
@@ -3504,7 +3621,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                       priorKeyCount:
@@ -3518,7 +3635,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object
@@ -3530,7 +3647,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object
@@ -3542,7 +3659,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object
@@ -3554,7 +3671,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object
