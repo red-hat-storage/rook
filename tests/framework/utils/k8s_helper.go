@@ -232,17 +232,27 @@ func downloadManifest(url string) (string, error) {
 
 // ExecToolboxWithRetry will attempt to run a toolbox command "retries" times, waiting 3s between each call. Upon success, returns the output.
 func (k8sh *K8sHelper) ExecToolboxWithRetry(retries int, namespace, command string, commandArgs []string) (string, error) {
+	return k8sh.ExecToolboxWithRetryContext(context.TODO(), retries, namespace, command, commandArgs)
+}
+
+// ExecToolboxWithRetryContext is ExecToolboxWithRetry stopped by ctx, both
+// during a call and between retries.
+func (k8sh *K8sHelper) ExecToolboxWithRetryContext(ctx context.Context, retries int, namespace, command string, commandArgs []string) (string, error) {
 	var err error
 	var output, stderr string
 	cliFinal := append([]string{command}, commandArgs...)
 	for i := range retries {
-		output, stderr, err = k8sh.remoteExecutor.ExecCommandInContainerWithFullOutput(context.TODO(), "rook-ceph-tools", "rook-ceph-tools", namespace, cliFinal...)
+		output, stderr, err = k8sh.remoteExecutor.ExecCommandInContainerWithFullOutput(ctx, "rook-ceph-tools", "rook-ceph-tools", namespace, cliFinal...)
 		if err == nil {
 			return output, nil
 		}
 		if i < retries-1 {
 			logger.Warningf("remote command %v execution failed trying again... %v", cliFinal, kerrors.ReasonForError(err))
-			time.Sleep(3 * time.Second)
+			select {
+			case <-ctx.Done():
+				return "", fmt.Errorf("remote exec command %v on pod in namespace %s stopped: %w", cliFinal, namespace, ctx.Err())
+			case <-time.After(3 * time.Second):
+			}
 		}
 	}
 	return "", fmt.Errorf("remote exec command %v failed on pod in namespace %s. %s. %s. %+v", cliFinal, namespace, output, stderr, err)
@@ -1460,9 +1470,15 @@ func (k8sh *K8sHelper) getPodsLogs(pods *v1.PodList, namespace, testName, platfo
 	}
 }
 
-func (k8sh *K8sHelper) createTestLogFile(platformName, name, namespace, testName, suffix string) (*os.File, error) {
+// TestOutputDir is the directory that collects the logs and other artifacts a
+// test writes, under the working directory.
+func TestOutputDir() string {
 	dir, _ := os.Getwd()
-	logDir := path.Join(dir, "_output/tests/")
+	return path.Join(dir, "_output/tests/")
+}
+
+func (k8sh *K8sHelper) createTestLogFile(platformName, name, namespace, testName, suffix string) (*os.File, error) {
+	logDir := TestOutputDir()
 	if _, err := os.Stat(logDir); os.IsNotExist(err) {
 		err := os.MkdirAll(logDir, 0o777)
 		if err != nil {
@@ -1534,32 +1550,6 @@ func (k8sh *K8sHelper) appendContainerLogs(file *os.File, pod v1.Pod, containerN
 	}
 	if _, err := file.Write(rawData); err != nil {
 		logger.Errorf("Errors while writing logs for pod %s and container %s. %v", pod.Name, containerName, err)
-	}
-}
-
-// CreateAnonSystemClusterBinding creates the anon-user-access clusterrolebinding for the cluster-admin role - used by kubeadm env.
-func (k8sh *K8sHelper) CreateAnonSystemClusterBinding() {
-	ctx := context.TODO()
-	_, err := k8sh.Clientset.RbacV1beta1().ClusterRoleBindings().Get(ctx, "anon-user-access", metav1.GetOptions{})
-	if err != nil {
-		logger.Warningf("anon-user-access clusterrolebinding not found. %v", err)
-		args := []string{"create", "clusterrolebinding", "anon-user-access", "--clusterrole", "cluster-admin", "--user", "system:anonymous"}
-		_, err := k8sh.Kubectl(args...)
-		if err != nil {
-			logger.Errorf("failed to create anon-user-access. %v", err)
-			return
-		}
-		logger.Info("anon-user-access creation completed, waiting for it to exist in API")
-	}
-
-	for i := 0; i < RetryLoop; i++ {
-		var err error
-		if _, err = k8sh.Clientset.RbacV1().ClusterRoleBindings().Get(ctx, "anon-user-access", metav1.GetOptions{}); err == nil {
-			break
-		}
-		logger.Warningf("failed to get anon-user-access clusterrolebinding, will try again: %+v", err)
-
-		time.Sleep(RetryInterval * time.Second)
 	}
 }
 

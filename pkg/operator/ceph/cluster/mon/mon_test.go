@@ -43,6 +43,7 @@ import (
 	"github.com/rook/rook/pkg/operator/test"
 	exectest "github.com/rook/rook/pkg/util/exec/test"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	apps "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -104,6 +105,7 @@ func newTestStartClusterWithQuorumResponse(t *testing.T, namespace string, monRe
 	}
 	s := scheme.Scheme
 	assert.NoError(t, csiopv1.AddToScheme(s))
+	assert.NoError(t, v1.AddToScheme(s))
 	cl := fake.NewClientBuilder().WithScheme(s).Build()
 	return &clusterd.Context{
 		Clientset: clientset,
@@ -451,6 +453,7 @@ func TestSaveMonEndpoints(t *testing.T) {
 	ownerInfo := cephclient.NewMinimumOwnerInfoWithOwnerRef()
 	s := scheme.Scheme
 	assert.NoError(t, csiopv1.AddToScheme(s))
+	assert.NoError(t, v1.AddToScheme(s))
 	cl := fake.NewClientBuilder().WithScheme(s).Build()
 	c := New(ctx, &clusterd.Context{Clientset: clientset, ConfigDir: configDir, Client: cl}, "ns", cephv1.ClusterSpec{}, ownerInfo)
 	setCommonMonProperties(c, 1, cephv1.MonSpec{Count: 3, AllowMultiplePerNode: true}, "myversion")
@@ -501,6 +504,7 @@ func TestMaxMonID(t *testing.T) {
 	ownerInfo := cephclient.NewMinimumOwnerInfoWithOwnerRef()
 	s := scheme.Scheme
 	assert.NoError(t, csiopv1.AddToScheme(s))
+	assert.NoError(t, v1.AddToScheme(s))
 	cl := fake.NewClientBuilder().WithScheme(s).Build()
 	c := New(t.Context(), &clusterd.Context{Clientset: clientset, ConfigDir: configDir, Client: cl}, "ns", cephv1.ClusterSpec{}, ownerInfo)
 	c.ClusterInfo = clienttest.CreateTestClusterInfo(1)
@@ -1365,6 +1369,7 @@ func TestRotateMonCephxKeys(t *testing.T) {
 	s.AddKnownTypes(cephv1.SchemeGroupVersion, &cephv1.CephCluster{})
 	s.AddKnownTypes(v1.SchemeGroupVersion, &v1.Secret{})
 	assert.NoError(t, csiopv1.AddToScheme(s))
+	assert.NoError(t, v1.AddToScheme(s))
 
 	object := []runtime.Object{
 		cluster,
@@ -1634,6 +1639,54 @@ func TestFloatingMonDeployment(t *testing.T) {
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to get floating mon configmap")
 	})
+}
+
+func TestFloatingMonPublicBindAddr(t *testing.T) {
+	namespace := "ns"
+	tests := []struct {
+		name string
+		port int32
+		// the rendered --public-bind-addr arguments of the mon container's script
+		want []string
+	}{
+		{
+			name: "msgr1 port",
+			port: DefaultMsgr1Port,
+			want: []string{`"--public-bind-addr=$(ROOK_POD_IP)"`},
+		},
+		{
+			name: "msgr2 port",
+			port: DefaultMsgr2Port,
+			want: []string{`"--public-bind-addr=[$(ROOK_POD_IP)]:3300"`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newFloatingMonTestCluster(t, namespace)
+			m := &monConfig{
+				ResourceName: "rook-ceph-mon-c", DaemonName: "c",
+				Port: tt.port, PublicIP: "10.0.0.100",
+				DataPathMap: config.NewStatefulDaemonDataPathMap("/var/lib/rook", dataDirRelativeHostPath("c"), config.MonType, "c", namespace),
+			}
+
+			d, err := c.makeFloatingMonDeployment(m)
+			require.NoError(t, err)
+
+			var got []string
+			for _, ct := range d.Spec.Template.Spec.Containers {
+				if ct.Name != "mon" {
+					continue
+				}
+				for line := range strings.SplitSeq(strings.Join(ct.Command, "\n"), "\n") {
+					arg := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line), `\`))
+					if strings.Contains(arg, "--public-bind-addr") {
+						got = append(got, arg)
+					}
+				}
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestFloatingMonLabelsAndSchedulingSkip(t *testing.T) {

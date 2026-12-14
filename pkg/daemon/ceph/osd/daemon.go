@@ -49,7 +49,7 @@ var logger = capnslog.NewPackageLogger("github.com/rook/rook", "cephosd")
 // StartOSD starts an OSD on a device that was provisioned by ceph-volume
 func StartOSD(context *clusterd.Context, osdType, osdID, osdUUID, lvPath string, pvcBackedOSD, lvBackedPV bool, cephArgs []string) error {
 	// ensure the config mount point exists
-	configDir := fmt.Sprintf("/var/lib/ceph/osd/ceph-%s", osdID)
+	configDir := filepath.Join(cephConfigDir, "osd", "ceph-"+osdID)
 	err := os.Mkdir(configDir, 0o750)
 	if err != nil {
 		logger.Errorf("failed to create config dir %q. %v", configDir, err)
@@ -81,7 +81,11 @@ func StartOSD(context *clusterd.Context, osdType, osdID, osdUUID, lvPath string,
 
 	// activate the osd with ceph-volume
 	storeFlag := "--" + osdType
-	if err := context.Executor.ExecuteCommand("stdbuf", "-oL", "ceph-volume", "lvm", "activate", "--no-systemd", storeFlag, osdID, osdUUID); err != nil {
+	activateArgs, err := stdbufCephVolumeArgs("lvm", "activate", "--no-systemd", storeFlag, osdID, osdUUID)
+	if err != nil {
+		return errors.Wrap(err, "failed to activate osd")
+	}
+	if err := context.Executor.ExecuteCommand("stdbuf", activateArgs...); err != nil {
 		return errors.Wrap(err, "failed to activate osd")
 	}
 
@@ -206,6 +210,12 @@ func Provision(context *clusterd.Context, agent *OsdAgent, crushLocation, topolo
 		logger.Info("checking for OSD disks from a different cluster")
 		err := agent.WipeDevicesFromOtherClusters(context)
 		if err != nil {
+			if errors.Is(err, errOpenEncryptedDevice) {
+				logger.Warningf("stopping OSD preparation without configuring devices: %v", err)
+				status = oposd.OrchestrationStatus{Status: oposd.OrchestrationStatusCompleted, PvcBackedOSD: agent.pvcBacked}
+				oposd.UpdateNodeOrPVCStatus(agent.clusterInfo.Context, agent.kv, agent.nodeName, status)
+				return nil
+			}
 			return errors.Wrapf(err, "failed to wipe devices from other clusters")
 		}
 	}

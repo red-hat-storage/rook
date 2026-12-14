@@ -57,6 +57,11 @@ type AddrvecEntry struct {
 	Nonce int    `json:"nonce"`
 }
 
+// CipherEntry represents an entry that represents a cipher type
+type CipherEntry struct {
+	Name string `json:"name"`
+}
+
 // MonDump represents the response from a mon dump
 type MonDump struct {
 	StretchMode       bool           `json:"stretch_mode"`
@@ -68,6 +73,7 @@ type MonDump struct {
 	AuthServiceCipher struct {
 		Name string `json:"name"`
 	} `json:"auth_service_cipher"`
+	AuthAllowedCiphers []CipherEntry `json:"auth_allowed_ciphers"`
 }
 
 type MonDumpEntry struct {

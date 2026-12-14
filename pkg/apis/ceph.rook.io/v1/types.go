@@ -19,6 +19,7 @@ package v1
 import (
 	"time"
 
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -426,7 +427,7 @@ type CephxKeyRotationPolicy string
 // A CephX key type represents a cipher type for CephX keys.
 // Supported values: aes, aes256k.
 // +kubebuilder:validation:MinLength=3
-// +kubebuilder:validation:MaxLength=7
+// +kubebuilder:validation:MaxLength=8
 type CephxKeyType string
 
 const (
@@ -436,6 +437,7 @@ const (
 	CephxKeyTypeUndefined CephxKeyType = ""
 	CephxKeyTypeAes       CephxKeyType = "aes"
 	CephxKeyTypeAes256k   CephxKeyType = "aes256k"
+	CephxKeyTypeMultiple  CephxKeyType = "Multiple" // used for output only
 )
 
 // ObjectStoreSecuritySpec is spec to define security features like encryption
@@ -626,6 +628,38 @@ type MonitoringSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	ScrapeTimeoutSeconds int64 `json:"scrapeTimeoutSeconds,omitempty"`
+
+	// Relabelings are target relabeling rules for the mgr and Ceph exporter ServiceMonitors.
+	// They are appended after Rook's own relabeling rules, so they can override labels that
+	// Rook sets, such as the cluster label. When relabeling cluster, keep the value unique per
+	// CephCluster if several CephClusters share a Prometheus or its alert rules, for example by
+	// including the namespace, because Rook's alert rules use cluster to tell CephClusters apart.
+	// prometheus-operator ignores a ServiceMonitor that carries a rule it rejects, so one invalid
+	// rule stops the scraping of both ServiceMonitors.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=100
+	// +listType=atomic
+	// +optional
+	Relabelings []monitoringv1.RelabelConfig `json:"relabelings,omitempty"`
+
+	// MetricRelabelings are metric relabeling rules applied to the samples scraped by the mgr
+	// and Ceph exporter ServiceMonitors. As with Relabelings, one invalid rule stops the
+	// scraping of both ServiceMonitors.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=100
+	// +listType=atomic
+	// +optional
+	MetricRelabelings []monitoringv1.RelabelConfig `json:"metricRelabelings,omitempty"`
+
+	// ScrapeClass is the scrape class of the mgr and Ceph exporter ServiceMonitors. It must
+	// name a scrape class defined on every Prometheus resource that selects the ServiceMonitors;
+	// a Prometheus that does not define it ignores them. A scrape class's own relabeling rules
+	// run before Rook's, so they cannot change the cluster label. When unset, the Prometheus
+	// resource's default scrape class applies, if it defines one.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +optional
+	ScrapeClass string `json:"scrapeClass,omitempty"`
 
 	// MetricsTLS configures native HTTPS for the MGR Prometheus metrics endpoint.
 	// Requires Ceph with prometheus module TLS support: https://github.com/ceph/ceph/pull/70989
@@ -902,6 +936,7 @@ type CephxStatus struct {
 
 	// KeyType identifies the CephX key type for the current generation's keys, if known.
 	// If unknown, the value will be empty.
+	// If multiple types are found, "Multiple" is shown; this is generally an error.
 	// +optional
 	KeyType CephxKeyType `json:"keyType,omitempty"`
 }
@@ -925,6 +960,19 @@ type LocalCephxStatus struct {
 
 // ClusterCephxStatus defines the cephx key rotation status of various daemons on the cephCluster resource
 type ClusterCephxStatus struct {
+	// AllowedCiphers reports the CephX ciphers that Ceph is configured to support.
+	// Output type is a string rather than CephxKeyType so that Rook can output Ceph's reported
+	// support even when the reported type is unknown to Rook.
+	// An empty value means the allowed ciphers are unknown, likely a Ceph cluster that does not
+	// support the AES256K cipher/type.
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=32
+	// +kubebuilder:validation:MinItems=0
+	// +kubebuilder:validation:MaxItems=8
+	// +listType=set
+	// +optional
+	AllowedCiphers []string `json:"allowedCiphers,omitempty"`
+
 	// Admin shows the CephX key status for the client.admin key
 	Admin CephxStatus `json:"admin,omitempty"`
 	// Mon represents the CephX key status of the Monitor daemons
@@ -1548,6 +1596,14 @@ type ErasureCodedSpec struct {
 	// +optional
 	Algorithm string `json:"algorithm,omitempty"`
 
+	// The erasure code technique. isa supports reed_sol_van and cauchy; jerasure supports the rest.
+	// If absent, the technique of the cluster's default erasure code profile is used.
+	// Ceph can't change the technique of an existing pool, so choose it when you create the pool.
+	// Changing it later leaves the pool as it is, and Rook reports an error until it's changed back.
+	// +kubebuilder:validation:Enum=reed_sol_van;cauchy;reed_sol_r6_op;cauchy_orig;cauchy_good;liberation;blaum_roth;liber8tion
+	// +optional
+	Technique string `json:"technique,omitempty"`
+
 	// Erasure code stripe size in bytes. Ceph default is 4096 bytes (4 KiB).
 	// Value must be a multiple of 4096 (4Ki).
 	// +kubebuilder:validation:Enum={"4Ki","16Ki","64Ki","256Ki","1Mi"}
@@ -2011,7 +2067,7 @@ type ObjectSharedPoolsSpec struct {
 	// +optional
 	DataPoolName string `json:"dataPoolName,omitempty"`
 
-	// Whether the RADOS namespaces should be preserved on deletion of the object store
+	// NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/13921.
 	// +optional
 	PreserveRadosNamespaceDataOnDelete bool `json:"preserveRadosNamespaceDataOnDelete"`
 
@@ -2061,7 +2117,7 @@ type PoolPlacementSpec struct {
 	// StorageClasses can be selected by user to override dataPoolName during object creation.
 	// Each placement has default STANDARD StorageClass pointing to dataPoolName.
 	// This list allows defining additional StorageClasses on top of default STANDARD storage class.
-	// +kubebuilder:validation:MaxItems=10
+	// +kubebuilder:validation:MaxItems=32
 	// +optional
 	StorageClasses []PlacementStorageClassSpec `json:"storageClasses,omitempty"`
 }
@@ -2070,7 +2126,7 @@ type PlacementStorageClassSpec struct {
 	// Name is the StorageClass name. Ceph allows arbitrary name for StorageClasses,
 	// however most clients/libs insist on AWS names so it is recommended to use
 	// one of the valid x-amz-storage-class values for better compatibility:
-	// REDUCED_REDUNDANCY | STANDARD_IA | ONEZONE_IA | INTELLIGENT_TIERING | GLACIER | DEEP_ARCHIVE | OUTPOSTS | GLACIER_IR | SNOW | EXPRESS_ONEZONE
+	// REDUCED_REDUNDANCY | STANDARD_IA | ONEZONE_IA | INTELLIGENT_TIERING | GLACIER | DEEP_ARCHIVE | OUTPOSTS | GLACIER_IR | SNOW | EXPRESS_ONEZONE | FSX_OPENZFS | FSX_ONTAP | AWS_BACKUP_WARM | AWS_BACKUP_LOW_COST_WARM
 	// See AWS docs: https://aws.amazon.com/de/s3/storage-classes/
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
@@ -2343,7 +2399,7 @@ type KeystoneSpec struct {
 	// +optional
 	// +nullable
 	TokenCacheSize *int `json:"tokenCacheSize,omitempty"`
-	// The number of seconds between token revocation checks.
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +optional
 	// +nullable
 	RevocationInterval *int `json:"revocationInterval,omitempty"`
@@ -3069,10 +3125,10 @@ type NotificationFilterSpec struct {
 	// Filters based on the object's key
 	// +optional
 	KeyFilters []NotificationKeyFilterRule `json:"keyFilters,omitempty"`
-	// Filters based on the object's metadata
+	// NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/18360.
 	// +optional
 	MetadataFilters []NotificationFilterRule `json:"metadataFilters,omitempty"`
-	// Filters based on the object's tags
+	// NOT IMPLEMENTED: This setting has no effect. See https://github.com/rook/rook/issues/18360.
 	// +optional
 	TagFilters []NotificationFilterRule `json:"tagFilters,omitempty"`
 }
@@ -3719,7 +3775,7 @@ type DisruptionManagementSpec struct {
 	// +optional
 	OSDMaintenanceTimeout time.Duration `json:"osdMaintenanceTimeout,omitempty"`
 
-	// DEPRECATED: PGHealthCheckTimeout is no longer implemented
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +optional
 	PGHealthCheckTimeout time.Duration `json:"pgHealthCheckTimeout,omitempty"`
 
@@ -3728,11 +3784,11 @@ type DisruptionManagementSpec struct {
 	// +optional
 	PGHealthyRegex string `json:"pgHealthyRegex,omitempty"`
 
-	// Deprecated. This enables management of machinedisruptionbudgets.
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +optional
 	ManageMachineDisruptionBudgets bool `json:"manageMachineDisruptionBudgets,omitempty"`
 
-	// Deprecated. Namespace to look for MDBs by the machineDisruptionBudgetController
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +optional
 	MachineDisruptionBudgetNamespace string `json:"machineDisruptionBudgetNamespace,omitempty"`
 }
@@ -4063,6 +4119,19 @@ type StorageScopeSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	OSDMaxUpdatesInParallel uint32 `json:"osdMaxUpdatesInParallel,omitempty"`
+	// The CRUSH bucket type (e.g. "host" or "rack") that OSDs updated in parallel must share.
+	// Ceph may report OSDs outside the failure domain of the OSD being updated as ok-to-stop;
+	// setting this restricts each batch of updates to OSDs within a single bucket of this type.
+	// If an OSD has no bucket of this type above it in the CRUSH tree, it is updated on its own.
+	// If unset, the minimum failure domain of the pools defined by CephBlockPools, CephFilesystems
+	// and CephObjectStores is used, which is also the failure domain that the OSD PDBs allow to be
+	// disrupted, with "osd" counted as "host"; OSDs not in a single bucket of that type are then
+	// only updated with the OSDs on their host.
+	// Set it to "root" to only restrict each batch to a single CRUSH root.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	// +optional
+	OSDUpdateFailureDomain string `json:"osdUpdateFailureDomain,omitempty"`
 }
 
 // Migration handles the OSD migration
@@ -4130,7 +4199,7 @@ type Selection struct {
 	// +nullable
 	// +optional
 	Devices []Device `json:"devices,omitempty"`
-	// PersistentVolumeClaims to use as storage
+	// NOT IMPLEMENTED: This setting has no effect. Use storageClassDeviceSets[].volumeClaimTemplates to back OSDs with PVCs.
 	// +optional
 	VolumeClaimTemplates []VolumeClaimTemplate `json:"volumeClaimTemplates,omitempty"`
 }
@@ -4199,7 +4268,7 @@ type StorageClassDeviceSet struct {
 	// +nullable
 	// +optional
 	PreparePlacement *Placement `json:"preparePlacement,omitempty"` // Placement constraints for the device preparation
-	// Provider-specific device configuration
+	// NOT IMPLEMENTED: This setting has no effect.
 	// +kubebuilder:pruning:PreserveUnknownFields
 	// +nullable
 	// +optional

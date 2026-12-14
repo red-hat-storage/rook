@@ -19,6 +19,7 @@ package controller
 
 import (
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"fmt"
 	"net"
@@ -596,6 +597,36 @@ func ChownCephDataDirsInitContainer(
 	}
 }
 
+// RemoveCephVolumeLogsInitContainerName is the name of the container that
+// RemoveCephVolumeLogsInitContainer returns.
+const RemoveCephVolumeLogsInitContainerName = "remove-ceph-volume-logs"
+
+//go:embed remove-ceph-volume-logs.sh
+var removeCephVolumeLogsScript string
+
+// RemoveCephVolumeLogsInitContainer returns an init container that removes the ceph-volume logs that
+// earlier versions left in the Ceph log directory on the host. The OSD prepare pod runs it, and so
+// do the per-node daemons, since the operator runs no prepare job for an OSD on a PVC that is
+// already prepared, and a portable PVC may have been prepared on a node its OSD has since left. The
+// pod must carry the log volume that StoredLogAndCrashVolume returns for dpm; the container mounts
+// only that.
+func RemoveCephVolumeLogsInitContainer(
+	dpm opconfig.DataPathMap,
+	containerImage string,
+	containerImagePullPolicy v1.PullPolicy,
+	resources v1.ResourceRequirements,
+) v1.Container {
+	return v1.Container{
+		Name:            RemoveCephVolumeLogsInitContainerName,
+		Command:         []string{"/bin/bash", "-c", removeCephVolumeLogsScript, RemoveCephVolumeLogsInitContainerName, dpm.ContainerLogDir()},
+		Image:           containerImage,
+		ImagePullPolicy: containerImagePullPolicy,
+		VolumeMounts:    []v1.VolumeMount{{Name: logVolumeName, MountPath: dpm.ContainerLogDir()}},
+		Resources:       resources,
+		SecurityContext: RootContainerSecurityContext(),
+	}
+}
+
 // GenerateMinimalCephConfInitContainer returns an init container that will generate the most basic
 // Ceph config for connecting non-Ceph daemons to a Ceph cluster (e.g., nfs-ganesha). It includes
 // cluster config overrides and generates '/etc/ceph/ceph.conf' with 'mon_host' populated and a
@@ -886,6 +917,15 @@ func LogCollectorContainer(daemonID, ns string, c cephv1.ClusterSpec, env []v1.E
 	}
 }
 
+// opsLogRedactSedExpr replaces the values of the query-string authentication
+// parameters that RGW records verbatim in each ops log entry's request URI. An
+// S3 presigned URL or Swift temporary URL carries its signature, and any STS
+// session or web identity token, in the query string, so printing them on
+// stdout would let anyone who can read the pod's logs replay the request until
+// it expires. A value stops at a backslash so that the JSON escape before a
+// quote in the logged URI survives and the line stays valid JSON.
+const opsLogRedactSedExpr = `s/([?&](X-Amz-Signature|X-Amz-Security-Token|Signature|temp_url_sig|WebIdentityToken)=)[^&"\\ ]*/\1REDACTED/gI`
+
 // rgw operations will be logged in sidecar ops-log
 func RgwOpsLogSidecarContainer(opsLogFile, ns string, c cephv1.ClusterSpec, env []v1.EnvVar, Resources v1.ResourceRequirements) *v1.Container {
 	return &v1.Container{
@@ -894,7 +934,7 @@ func RgwOpsLogSidecarContainer(opsLogFile, ns string, c cephv1.ClusterSpec, env 
 			"bash",
 			"-x", // Enable debugging mode
 			"-c", // Run the following command
-			fmt.Sprintf("tail -n+1 -F %s", path.Join(opconfig.VarLogCephDir, opsLogFile)),
+			fmt.Sprintf("tail -n+1 -F %s | sed -u -E '%s'", path.Join(opconfig.VarLogCephDir, opsLogFile), opsLogRedactSedExpr),
 		},
 		Image:           c.CephVersion.Image,
 		ImagePullPolicy: GetContainerImagePullPolicy(c.CephVersion.ImagePullPolicy),

@@ -346,6 +346,14 @@ spec:
             - apiGroups:
                 - ""
               resources:
+                - persistentvolumes
+              verbs:
+                - get
+          serviceAccountName: rook-ceph-purge-osd
+        - rules:
+            - apiGroups:
+                - ""
+              resources:
                 - pods
                 - nodes
                 - secrets
@@ -903,6 +911,7 @@ spec:
                 - deployments
               verbs:
                 - get
+                - update
                 - delete
             - apiGroups:
                 - batch
@@ -911,6 +920,7 @@ spec:
               verbs:
                 - get
                 - list
+                - create
                 - delete
             - apiGroups:
                 - ""

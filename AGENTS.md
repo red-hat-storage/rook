@@ -20,6 +20,8 @@ Read the relevant section of the
 | write a commit message | [Commit structure](Documentation/Contributing/development-flow.md#commit-structure) |
 | fill in the pull request checklist | [the pull request template](.github/PULL_REQUEST_TEMPLATE.md), which says what each item claims |
 | write tests | [Assertions](Documentation/Contributing/rook-test-framework.md#assertions) |
+| handle a leak guard finding that fails an integration test | [Handling a finding](Documentation/Contributing/rook-test-framework.md#handling-a-finding) |
+| change or debug the leak guard itself | [the leakguard package documentation](tests/framework/leakguard/doc.go) |
 
 Two of these are easy to miss. Building or testing with a bare `go` command does not necessarily
 match what CI runs, so use `make`. Changing a godoc comment under `pkg/apis` counts as changing the
@@ -36,6 +38,9 @@ API, because those comments become the CRD descriptions.
 * Opening a pull request non-interactively, such as by passing a body to `gh pr create`, skips the
     template that GitHub would otherwise supply. Read
     [the template](.github/PULL_REQUEST_TEMPLATE.md) and fill in its checklist regardless.
+* Leave `PendingReleaseNotes.md` unchanged unless the change targets the next minor release *only*
+    (not backported) and is a breaking change or a notable new feature. Most PRs are backported and
+    must not update it; if unsure, do not touch the file. See the note at the top of that file.
 * Disclose in the pull request description how AI tools assisted with the change.
 * Commit messages and review comments are the contributor's own reasoning to explain and own. Do
     not submit raw model output as either.

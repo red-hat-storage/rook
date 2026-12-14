@@ -138,7 +138,7 @@ rules:
       - update
       - delete
 ---
-# Aspects of ceph osd purge job that require access to the cluster namespace
+# Aspects of the ceph osd purge job that work within the cluster namespace
 kind: Role
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
@@ -152,10 +152,10 @@ rules:
     verbs: ["get"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
-    verbs: ["get", "delete"]
+    verbs: ["get", "update", "delete"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["get", "list", "delete"]
+    verbs: ["get", "list", "create", "delete"]
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "update", "delete", "list"]

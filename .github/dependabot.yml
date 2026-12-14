@@ -1,7 +1,8 @@
 version: 2
 enable-beta-ecosystems: true
 updates:
-  # Dependencies listed in go.mod
+  # Dependencies listed in go.mod. go.work makes this entry update every module it lists, so
+  # pkg/apis and tests need no entries of their own.
   - package-ecosystem: "gomod"
     directory: "/" # Location of package manifests
     schedule:
@@ -21,6 +22,10 @@ updates:
   # Dependencies listed in .github/workflows/*.yml
   - package-ecosystem: "github-actions"
     directory: "/"
+    # gh aw compile generates these pins from the agentic workflow's source;
+    # a bump made here would be lost on the next compile.
+    exclude-paths:
+      - ".github/workflows/*.lock.yml"
     schedule:
       interval: "weekly"
     groups:

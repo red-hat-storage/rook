@@ -97,6 +97,17 @@ spec:
                           - 1Mi
                           pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                           x-kubernetes-int-or-string: true
+                        technique:
+                          enum:
+                          - reed_sol_van
+                          - cauchy
+                          - reed_sol_r6_op
+                          - cauchy_orig
+                          - cauchy_good
+                          - liberation
+                          - blaum_roth
+                          - liber8tion
+                          type: string
                       required:
                       - codingChunks
                       - dataChunks
@@ -264,6 +275,17 @@ spec:
                         - 1Mi
                         pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
                         x-kubernetes-int-or-string: true
+                      technique:
+                        enum:
+                        - reed_sol_van
+                        - cauchy
+                        - reed_sol_r6_op
+                        - cauchy_orig
+                        - cauchy_good
+                        - liberation
+                        - blaum_roth
+                        - liber8tion
+                        type: string
                     required:
                     - codingChunks
                     - dataChunks
@@ -1202,7 +1224,7 @@ spec:
                         format: int32
                         type: integer
                       keyType:
-                        maxLength: 7
+                        maxLength: 8
                         minLength: 3
                         type: string
                     type: object

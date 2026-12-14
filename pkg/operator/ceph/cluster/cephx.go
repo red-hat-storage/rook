@@ -73,14 +73,6 @@ var keyTypeHealthErrs = []string{
 	"AUTH_INSECURE_SERVICE_TICKETS",
 }
 
-// DOWNSTREAM ONLY!
-var keyTypeHealthWarnings = []string{
-	"AUTH_INSECURE_ROTATING_SERVICE_KEY_TYPE",
-	"AUTH_INSECURE_CLIENT_KEY_TYPE",
-	"AUTH_INSECURE_KEYS_ALLOWED",
-	"AUTH_INSECURE_KEYS_CREATABLE",
-}
-
 // claimAdminRotationLock tries to claim a lock on admin key rotation for a cluster namespace
 // returns an error if the lock could not be granted.
 // Because (*Mutex).Lock() blocks while trying to get a lock, we could end up stalling Rook
@@ -170,21 +162,6 @@ func setDefaultCephxKeyType(clusterdCtx *clusterd.Context, clusterInfo *cephclie
 		}
 	}
 
-	// TODO(key): DOWNSTREAM ONLY! (not actually TODO but helps ensure we don't merge upstream)
-	// TODO(key): when this code block is removed, replace it with 'ceph health unmute'.
-	// Always mute key type health warnings
-	for _, w := range keyTypeHealthWarnings {
-		logger.Infof("permanently muting ceph health warn %q for cluster in namespace %q", w, clusterInfo.Namespace)
-		args = []string{"health", "mute", w, "--sticky"}
-		cmd = cephclient.NewCephCommand(clusterdCtx, clusterInfo, args)
-		_, err = cmd.RunWithTimeout(exec.CephCommandsTimeout)
-		if err != nil {
-			// If the build of ceph doesn't have these warnings, this command will fail.
-			// We anticipate this with RHCS 9.1z1, but 9.1z2 will re-enable these.
-			logger.Infof("could not permanently mute ceph health warn %q: %v", w, err)
-		}
-	}
-
 	return nil
 }
 
@@ -196,6 +173,24 @@ func setRotatingServiceKeyType(clusterdCtx *clusterd.Context, clusterInfo *cephc
 	if !cephclient.Aes256kKeysSupported(*cephVersion) {
 		logger.Debugf("not setting default key type (auth_service_cipher) for cluster in namespace %q with unsupported ceph version %v", clusterInfo.Namespace, cephVersion)
 		return nil
+	}
+
+	// Skip setting auth_service_cipher to AES256K if any daemon that uses rotating service keys
+	// (mon, mgr, OSD, MDS) doesn't support it yet (e.g., a daemon on a cordoned node or with the
+	// ceph.rook.io/do-not-reconcile label). Such daemons can't use AES256K service keys and become
+	// unreachable once their old keys expire.
+	for _, daemonType := range []string{config.MonType, config.MgrType, config.OsdType, config.MdsType} {
+		leastVer, err := cephclient.LeastUptodateDaemonVersion(clusterdCtx, clusterInfo, daemonType)
+		if err != nil {
+			return errors.Wrapf(err, "failed to determine the least-versioned %s before setting service cephx key type (auth_service_cipher)", daemonType)
+		}
+		if version.IsIdentical(leastVer, version.CephVersion{}) {
+			continue // no daemons of this type are running
+		}
+		if !cephclient.Aes256kKeysSupported(leastVer) {
+			logger.Warningf("not setting service cephx key type (auth_service_cipher) for cluster in namespace %q because at least one %s (low version %q) does not support AES256K keys. once all mon, mgr, osd, and mds daemons are updated, trigger a CephCluster reconcile (e.g., restart the Rook operator) to apply it", clusterInfo.Namespace, daemonType, &leastVer)
+			return nil
+		}
 	}
 
 	keyType := cephv1.PreferredCephxKeyType()
@@ -269,7 +264,8 @@ func rotateAdminCephxKey(
 	desiredCephVersion := clusterInfo.CephVersion // TODO: update this when/if WithCephVersionUpdate is implemented
 	// ignore key type daemon keys
 	shouldRotate, err := keyring.ShouldRotateCephxKeys(
-		cephCluster.Spec.Security.CephX.Daemon, clusterInfo.CephVersion, desiredCephVersion, cephCluster.Status.Cephx.Admin, true, clusterInfo.Namespace)
+		cephCluster.Spec.Security.CephX.Daemon, clusterInfo.CephVersion, desiredCephVersion, cephCluster.Status.Cephx.Admin, true, clusterInfo.Namespace,
+	)
 	if err != nil {
 		return errors.Wrap(err, "failed to determine if admin cephx key should be rotated")
 	}
