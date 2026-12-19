@@ -1187,6 +1187,11 @@ spec:
                       type: object
                     type: array
                 type: object
+              name:
+                maxLength: 253
+                minLength: 1
+                pattern: ^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$
+                type: string
               preserveFilesystemOnDelete:
                 type: boolean
               preservePoolNames:
@@ -1212,6 +1217,10 @@ spec:
             - metadataPool
             - metadataServer
             type: object
+            x-kubernetes-validations:
+            - message: name is immutable
+              rule: has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name
+                == oldSelf.name)
           status:
             properties:
               cephx:
