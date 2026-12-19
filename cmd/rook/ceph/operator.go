@@ -23,6 +23,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/rook/rook/cmd/rook/rook"
 	operator "github.com/rook/rook/pkg/operator/ceph"
+	"github.com/rook/rook/pkg/operator/ceph/admissionpolicy"
 	opcontroller "github.com/rook/rook/pkg/operator/ceph/controller"
 	"github.com/rook/rook/pkg/operator/k8sutil"
 	"github.com/rook/rook/pkg/util/flags"
@@ -72,6 +73,12 @@ func startOperator(cmd *cobra.Command, args []string) error {
 	}
 	opcontroller.OperatorCephBaseImageVersion = rookBaseImageCephVersion
 	logger.Infof("base ceph version inside the rook operator image is %q", opcontroller.OperatorCephBaseImageVersion)
+
+	// If env is set, apply the VAP else remove it, operator's own namespace is always allowed.
+	allowedNamespaces := admissionpolicy.ParseNamespaces(os.Getenv(admissionpolicy.AllowedNamespacesEnvVar))
+	if err := admissionpolicy.Ensure(cmd.Context(), context.Clientset, os.Getenv(k8sutil.PodNamespaceEnvVar), allowedNamespaces); err != nil {
+		rook.TerminateFatal(errors.Wrap(err, "failed to ensure the ceph.rook.io admission policy"))
+	}
 
 	serviceAccountName := rook.GetOperatorServiceAccount(cmd.Context(), context.Clientset)
 	op := operator.New(context, rookImage, serviceAccountName)
