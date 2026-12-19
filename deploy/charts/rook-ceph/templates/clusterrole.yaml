@@ -35,6 +35,13 @@ rules:
   - apiGroups: ["csi.ceph.io"]
     resources: ["drivers"]
     verbs: ["create", "delete", "get", "list" ,"update", "watch"]
+  # The operator applies (server-side apply) or deletes the admission policy restricting where
+  # ceph.rook.io CRs may be created once at startup. Server-side apply authorizes "create" with the
+  # object name, so every verb can be restricted to the policy name.
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingadmissionpolicies", "validatingadmissionpolicybindings"]
+    resourceNames: ["restrict-rook-ceph-crs-to-storage-namespaces"]
+    verbs: ["create", "patch", "delete"]
 ---
 # The cluster role for managing all the cluster-specific resources in a namespace
 kind: ClusterRole
