@@ -36,6 +36,9 @@ ROOK_CSI_PROVISIONER_IMAGE=${ROOK_CSI_PROVISIONER_IMAGE:-${LATEST_ROOK_CSI_PROVI
 ROOK_CSI_SNAPSHOTTER_IMAGE=${ROOK_CSI_SNAPSHOTTER_IMAGE:-${LATEST_ROOK_CSI_SNAPSHOTTER_IMAGE}}
 ROOK_CSI_ATTACHER_IMAGE=${ROOK_CSI_ATTACHER_IMAGE:-${LATEST_ROOK_CSI_ATTACHER_IMAGE}}
 ROOK_CSIADDONS_IMAGE=${ROOK_CSIADDONS_IMAGE:-${LATEST_ROOK_CSIADDONS_IMAGE}}
+# Namespaces in which ceph.rook.io CRs may be created. The operator enforces this with a
+# ValidatingAdmissionPolicy; set this to an empty string to generate a CSV without the policy.
+ROOK_CEPH_CRS_ALLOWED_NAMESPACES=${ROOK_CEPH_CRS_ALLOWED_NAMESPACES-"openshift-storage,openshift-storage-external"}
 
 #############
 # FUNCTIONS #
@@ -100,6 +103,13 @@ function generate_csv() {
     sed -i "s|$LATEST_ROOK_CSI_SNAPSHOTTER_IMAGE|$ROOK_CSI_SNAPSHOTTER_IMAGE|g" "$CSV_FILE_NAME"
     sed -i "s|$LATEST_ROOK_CSI_ATTACHER_IMAGE|$ROOK_CSI_ATTACHER_IMAGE|g" "$CSV_FILE_NAME"
     sed -i "s|$LATEST_ROOK_CSIADDONS_IMAGE|$ROOK_CSIADDONS_IMAGE|g" "$CSV_FILE_NAME"
+
+    # Inject the namespaces allowed to hold ceph.rook.io CRs. The operator applies a
+    # ValidatingAdmissionPolicy denying them elsewhere, or removes it when the env var is unset.
+    if [[ -n "$ROOK_CEPH_CRS_ALLOWED_NAMESPACES" ]]; then
+        "${YQ_CMD_WRITE[@]}" "$CSV_FILE_NAME" 'spec.install.spec.deployments[0].spec.template.spec.containers.(name==rook-ceph-operator).env[+].name' ROOK_CEPH_CRS_ALLOWED_NAMESPACES
+        "${YQ_CMD_WRITE[@]}" "$CSV_FILE_NAME" 'spec.install.spec.deployments[0].spec.template.spec.containers.(name==rook-ceph-operator).env.(name==ROOK_CEPH_CRS_ALLOWED_NAMESPACES).value' "$ROOK_CEPH_CRS_ALLOWED_NAMESPACES"
+    fi
 
     mv "../../build/csv/ceph/$PLATFORM/manifests/"* "../../build/csv/ceph/"
     rm -rf "../../build/csv/ceph/$PLATFORM"
