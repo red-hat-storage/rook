@@ -39,6 +39,9 @@ ROOK_CSI_PROVISIONER_IMAGE=${ROOK_CSI_PROVISIONER_IMAGE:-${LATEST_ROOK_CSI_PROVI
 ROOK_CSI_SNAPSHOTTER_IMAGE=${ROOK_CSI_SNAPSHOTTER_IMAGE:-${LATEST_ROOK_CSI_SNAPSHOTTER_IMAGE}}
 ROOK_CSI_ATTACHER_IMAGE=${ROOK_CSI_ATTACHER_IMAGE:-${LATEST_ROOK_CSI_ATTACHER_IMAGE}}
 ROOK_CSIADDONS_IMAGE=${ROOK_CSIADDONS_IMAGE:-${LATEST_ROOK_CSIADDONS_IMAGE}}
+# Namespaces in which ceph.rook.io CRs may be created. The operator enforces this with a
+# ValidatingAdmissionPolicy; set this to an empty string to generate a CSV without the policy.
+ROOK_CEPH_CRS_ALLOWED_NAMESPACES=${ROOK_CEPH_CRS_ALLOWED_NAMESPACES-"openshift-storage,openshift-storage-external"}
 
 #############
 # FUNCTIONS #
@@ -118,6 +121,16 @@ data:\
     sed -i "s|$LATEST_ROOK_CSI_SNAPSHOTTER_IMAGE|$ROOK_CSI_SNAPSHOTTER_IMAGE|g" "$CSV_FILE_NAME"
     sed -i "s|$LATEST_ROOK_CSI_ATTACHER_IMAGE|$ROOK_CSI_ATTACHER_IMAGE|g" "$CSV_FILE_NAME"
     sed -i "s|$LATEST_ROOK_CSIADDONS_IMAGE|$ROOK_CSIADDONS_IMAGE|g" "$CSV_FILE_NAME"
+
+    # The rook-ceph-operator deployment in the generated CSV must set the
+    # ROOK_CEPH_CRS_ALLOWED_NAMESPACES env var so the operator applies the
+    # ValidatingAdmissionPolicy. This branch's csv-gen.sh uses yq v3, which cannot
+    # inject it here; add it manually to the generated CSV instead. See the committed
+    # build/csv/ceph/rook-ceph-operator.clusterserviceversion.yaml for the expected value.
+    if [[ -n "$ROOK_CEPH_CRS_ALLOWED_NAMESPACES" ]]; then
+        echo "ERROR: manually add env var ROOK_CEPH_CRS_ALLOWED_NAMESPACES=\"$ROOK_CEPH_CRS_ALLOWED_NAMESPACES\" to the rook-ceph-operator container in $CSV_FILE_NAME (yq v3 cannot inject it on this branch)" >&2
+        exit 1
+    fi
 
     mv "../../build/csv/ceph/$PLATFORM/manifests/"* "../../build/csv/ceph/"
     rm -rf "../../build/csv/ceph/$PLATFORM"
