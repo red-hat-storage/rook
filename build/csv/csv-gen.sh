@@ -107,14 +107,11 @@ data:\
     sed -i "s|$LATEST_ROOK_CSI_ATTACHER_IMAGE|$ROOK_CSI_ATTACHER_IMAGE|g" "$CSV_FILE_NAME"
     sed -i "s|$LATEST_ROOK_CSIADDONS_IMAGE|$ROOK_CSIADDONS_IMAGE|g" "$CSV_FILE_NAME"
 
-    # The rook-ceph-operator deployment in the generated CSV must set the
-    # ROOK_CEPH_CRS_ALLOWED_NAMESPACES env var so the operator applies the
-    # ValidatingAdmissionPolicy. This branch's csv-gen.sh uses yq v3, which cannot
-    # inject it here; add it manually to the generated CSV instead. See the committed
-    # build/csv/ceph/rook-ceph-operator.clusterserviceversion.yaml for the expected value.
+    # Inject the namespaces allowed to hold ceph.rook.io CRs. The operator applies a
+    # ValidatingAdmissionPolicy denying them elsewhere, or removes it when the env var is unset.
     if [[ -n "$ROOK_CEPH_CRS_ALLOWED_NAMESPACES" ]]; then
-        echo "ERROR: manually add env var ROOK_CEPH_CRS_ALLOWED_NAMESPACES=\"$ROOK_CEPH_CRS_ALLOWED_NAMESPACES\" to the rook-ceph-operator container in $CSV_FILE_NAME (yq v3 cannot inject it on this branch)" >&2
-        exit 1
+        "${YQ_CMD_WRITE[@]}" "$CSV_FILE_NAME" 'spec.install.spec.deployments[0].spec.template.spec.containers.(name==rook-ceph-operator).env[+].name' ROOK_CEPH_CRS_ALLOWED_NAMESPACES
+        "${YQ_CMD_WRITE[@]}" "$CSV_FILE_NAME" 'spec.install.spec.deployments[0].spec.template.spec.containers.(name==rook-ceph-operator).env.(name==ROOK_CEPH_CRS_ALLOWED_NAMESPACES).value' "$ROOK_CEPH_CRS_ALLOWED_NAMESPACES"
     fi
 
     mv "../../build/csv/ceph/$PLATFORM/manifests/"* "../../build/csv/ceph/"
