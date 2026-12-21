@@ -688,6 +688,11 @@ func (c *Cluster) getOSDInfo(d *appsv1.Deployment) (OSDInfo, error) {
 	}
 
 	osd.Store = d.Labels[osdStore]
+	// fall back to the dmcrypt block path for deployments created before the "encrypted" label
+	osd.Encrypted = false
+	if d.Labels[encrypted] == "true" || strings.Contains(osd.BlockPath, "-dmcrypt") {
+		osd.Encrypted = true
+	}
 
 	if isPVC {
 		osd.PVCName = d.Labels[OSDOverPVCLabelKey]
