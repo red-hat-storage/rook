@@ -2623,6 +2623,17 @@ spec:
                 - list
                 - update
                 - watch
+            - apiGroups:
+                - admissionregistration.k8s.io
+              resourceNames:
+                - restrict-rook-ceph-crs-to-storage-namespaces
+              resources:
+                - validatingadmissionpolicies
+                - validatingadmissionpolicybindings
+              verbs:
+                - create
+                - patch
+                - delete
           serviceAccountName: rook-ceph-system
         - rules:
             - apiGroups:
@@ -3339,6 +3350,8 @@ spec:
                             fieldPath: metadata.namespace
                       - name: ROOK_OBC_WATCH_OPERATOR_NAMESPACE
                         value: "true"
+                      - name: ROOK_CEPH_CRS_ALLOWED_NAMESPACES
+                        value: openshift-storage,openshift-storage-external
                     image: docker.io/rook/ceph:v1.15.0.369.g7822e6b19
                     name: rook-ceph-operator
                     resources: {}
