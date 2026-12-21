@@ -57,7 +57,7 @@ var logger = capnslog.NewPackageLogger("github.com/rook/rook", "op-admission-pol
 // empty entries.
 func ParseNamespaces(val string) []string {
 	var namespaces []string
-	for ns := range strings.SplitSeq(val, ",") {
+	for _, ns := range strings.Split(val, ",") {
 		if ns = strings.TrimSpace(ns); ns != "" {
 			namespaces = append(namespaces, ns)
 		}
