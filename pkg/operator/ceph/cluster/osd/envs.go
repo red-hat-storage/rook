@@ -17,6 +17,7 @@ limitations under the License.
 package osd
 
 import (
+	"fmt"
 	"strconv"
 
 	"github.com/rook/rook/pkg/daemon/ceph/client"
@@ -203,6 +204,20 @@ func cephVolumeRawEncryptedEnvVarFromSecret(osdProps osdProperties) v1.EnvVar {
 			},
 		},
 	}
+}
+
+// max length of a LUKS2 label
+const luksLabelMaxLen = 47
+
+// LUKSLabel returns the LUKS2 label of an encrypted OSD on PVC.
+// cryptsetup >= 2.8.2 no longer silently truncates too-long labels, it prints an error instead.
+// https://www.kernel.org/pub/linux/utils/cryptsetup/v2.8/v2.8.2-ReleaseNotes
+func LUKSLabel(pvcName string) string {
+	label := fmt.Sprintf("pvc_name=%s", pvcName)
+	if len(label) > luksLabelMaxLen {
+		label = label[:luksLabelMaxLen]
+	}
+	return label
 }
 
 func cephVolumeEnvVar() []v1.EnvVar {
