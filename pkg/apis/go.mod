@@ -1,6 +1,6 @@
 module github.com/rook/rook/pkg/apis
 
-go 1.26.4
+go 1.26.9
 
 replace (
 	github.com/libopenstorage/secrets => github.com/rook/secrets v0.0.0-20261130153152-fa9df9cac3bf
