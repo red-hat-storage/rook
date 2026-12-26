@@ -17,8 +17,10 @@ limitations under the License.
 package object
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -30,6 +32,7 @@ import (
 	"github.com/rook/rook/pkg/clusterd"
 	"github.com/rook/rook/pkg/daemon/ceph/client"
 	clienttest "github.com/rook/rook/pkg/daemon/ceph/client/test"
+	"github.com/rook/rook/pkg/daemon/ceph/osd/kms"
 	cephconfig "github.com/rook/rook/pkg/operator/ceph/config"
 	"github.com/rook/rook/pkg/operator/ceph/controller"
 	cephtest "github.com/rook/rook/pkg/operator/ceph/test"
@@ -42,6 +45,8 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 func configureSSEWithVaultAgent(c *clusterConfig) {
@@ -490,10 +495,18 @@ func TestValidateSpec(t *testing.T) {
 		}
 		return "", errors.Errorf("unexpected ceph command %q", args)
 	}
-	context := &clusterd.Context{Executor: executor}
+	ctx := &clusterd.Context{Executor: executor}
+
+	// Register ceph types in k8s scheme so fake client knows them
+	assert.NoError(t, cephv1.AddToScheme(scheme.Scheme))
+
+	// Create fake k8s client for testing
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme.Scheme).Build()
 
 	r := &ReconcileCephObjectStore{
-		context: context,
+		context:          ctx,
+		opManagerContext: context.Background(),
+		client:           fakeClient,
 		clusterSpec: &cephv1.ClusterSpec{
 			External: cephv1.ExternalSpec{
 				Enable: false,
@@ -885,6 +898,59 @@ func TestCheckRGWSSES3Enabled(t *testing.T) {
 		b, err := c.CheckRGWSSES3Enabled()
 		assert.True(t, b)
 		assert.NoError(t, err, "")
+	})
+}
+
+func TestCheckRGWEncryptionKeepsTokenSecretCredentialsOutOfSpec(t *testing.T) {
+	ctx := t.Context()
+	setupTest := func() *clusterConfig {
+		context := &clusterd.Context{Clientset: test.New(t, 3)}
+		store := simpleStore()
+		tokenSecret := &v1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "ibm-token", Namespace: store.Namespace},
+			Data:       map[string][]byte{kms.IbmKeyProtectServiceApiKey: []byte("test-api-key")},
+		}
+		_, err := context.Clientset.CoreV1().Secrets(store.Namespace).Create(ctx, tokenSecret, metav1.CreateOptions{})
+		require.NoError(t, err)
+		store.Spec.Security = &cephv1.ObjectStoreSecuritySpec{}
+		return &clusterConfig{
+			context:     context,
+			store:       store,
+			clusterInfo: &client.ClusterInfo{Context: ctx},
+		}
+	}
+	ibmKMSSpec := func() cephv1.KeyManagementServiceSpec {
+		return cephv1.KeyManagementServiceSpec{
+			TokenSecretName: "ibm-token",
+			ConnectionDetails: map[string]string{
+				kms.Provider:                   kms.TypeIBM,
+				kms.IbmKeyProtectInstanceIdKey: "instance-id",
+			},
+		}
+	}
+
+	// RGW has no IBM Key Protect backend, so both checks fail at the Vault secret engine check,
+	// which they only reach once the connection details and token Secret have been validated.
+	t.Run("SSE-KMS", func(t *testing.T) {
+		c := setupTest()
+		c.store.Spec.Security.KeyManagementService = ibmKMSSpec()
+		connectionDetails := maps.Clone(c.store.Spec.Security.KeyManagementService.ConnectionDetails)
+
+		_, err := c.CheckRGWKMS()
+		assert.EqualError(t, err, "failed to validate vault secret engine")
+		assert.NotContains(t, c.store.Spec.Security.KeyManagementService.ConnectionDetails, kms.IbmKeyProtectServiceApiKey)
+		assert.Equal(t, connectionDetails, c.store.Spec.Security.KeyManagementService.ConnectionDetails)
+	})
+
+	t.Run("SSE-S3", func(t *testing.T) {
+		c := setupTest()
+		c.store.Spec.Security.ServerSideEncryptionS3 = ibmKMSSpec()
+		connectionDetails := maps.Clone(c.store.Spec.Security.ServerSideEncryptionS3.ConnectionDetails)
+
+		_, err := c.CheckRGWSSES3Enabled()
+		assert.EqualError(t, err, "vault secret engine is not transit")
+		assert.NotContains(t, c.store.Spec.Security.ServerSideEncryptionS3.ConnectionDetails, kms.IbmKeyProtectServiceApiKey)
+		assert.Equal(t, connectionDetails, c.store.Spec.Security.ServerSideEncryptionS3.ConnectionDetails)
 	})
 }
 
