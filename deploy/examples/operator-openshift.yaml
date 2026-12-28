@@ -661,7 +661,7 @@ spec:
               protocol: TCP
           env:
             - name: ROOK_CURRENT_NAMESPACE_ONLY
-              value: "false"
+              value: "true"
             # Rook Discover toleration. Will tolerate all taints with all keys.
             # Choose between NoSchedule, PreferNoSchedule and NoExecute:
             # - name: DISCOVER_TOLERATION
