@@ -1,6 +1,6 @@
 module github.com/rook/rook/pkg/apis
 
-go 1.25.10
+go 1.25.14
 
 replace (
 	github.com/googleapis/gnostic => github.com/googleapis/gnostic v0.4.1
