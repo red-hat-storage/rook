@@ -80,6 +80,7 @@ DISK_RESOLVED_NODE0=""
 DISK_RESOLVED_NODE1=""
 
 LIST_DEVICES_ONLY=0
+SPAAS=true
 
 # Node info (populated by detect_nodes)
 NODE_0=""
@@ -105,6 +106,7 @@ Required (one of):
   -d0 PATH -d1 PATH   Per-node backing paths (node order = sorted cluster node names).
 
 Optional:
+  --offline               Disable the online spatch service for install or upgrade.
   --drbd-conf-path PATH   Host path to drbd.conf (default ${DRBD_CONF_PATH})
   --drbd-dir-path PATH    Host dir for resource snippets (default ${DRBD_DIR_PATH})
   --drbd-resource NAME    Resource name in config (default ${DRBD_RESOURCE})
@@ -163,6 +165,11 @@ _parse_install_options() {
             -h|--help)
                 usage
                 exit 0
+                ;;
+            --offline)
+                [[ "$MODE" == "install" ]] || die "uninstall does not support --offline"
+                SPAAS=false
+                shift
                 ;;
             -d0)
                 if [[ -z "${2:-}" ]]; then
@@ -247,11 +254,13 @@ parse_args() {
         shift
         if [[ $# -eq 0 ]]; then
             :
+        elif [[ $# -eq 1 && "$1" == "--offline" ]]; then
+            SPAAS=false
         elif [[ "$1" == "-h" || "$1" == "--help" ]]; then
             usage
             exit 0
         else
-            die "upgrade accepts no arguments (got '$1'). See: $0 upgrade -h"
+            die "upgrade accepts only --offline (got '$1'). See: $0 upgrade -h"
         fi
     elif [[ "$1" == "uninstall" ]]; then
         MODE="uninstall"
@@ -849,7 +858,7 @@ render_drbd_kmm_dockerfile() {
     RUN tar -xvzf drbd-${DRBD_VERSION}.tar.gz
 
     WORKDIR /tmp/drbd_build/drbd-${DRBD_VERSION}
-    RUN make KVER=${KERNEL_FULL_VERSION} SPAAS=no -j$(nproc)
+    RUN make KVER=${KERNEL_FULL_VERSION} SPAAS=__SPAAS__ -j$(nproc)
     RUN mkdir -p /install/lib/modules/${KERNEL_FULL_VERSION}/extra
     RUN cp drbd/build-current/drbd.ko drbd/build-current/drbd_transport_tcp.ko /install/lib/modules/${KERNEL_FULL_VERSION}/extra/
     RUN depmod -b /install ${KERNEL_FULL_VERSION}
@@ -860,6 +869,7 @@ DOCKERFILE_TEMPLATE
 )
     kmm_dockerfile="${kmm_dockerfile//__DRBD_VERSION__/${DRBD_VERSION}}"
     kmm_dockerfile="${kmm_dockerfile//__DRBD_IMAGE__/${DRBD_IMAGE}}"
+    kmm_dockerfile="${kmm_dockerfile//__SPAAS__/${SPAAS}}"
     printf '%s\n' "$kmm_dockerfile"
 }
 
