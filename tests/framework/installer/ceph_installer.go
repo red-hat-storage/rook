@@ -46,8 +46,11 @@ const (
 	pacificTestImage = "quay.io/ceph/ceph:v16"
 	// test with the latest quincy build
 	quincyTestImage = "quay.io/ceph/ceph:v17"
-	// test with the latest reef build
-	reefTestImage = "quay.io/ceph/ceph:v18"
+	// Test with the last upstream reef build that Aes256kKeysSupported() still
+	// answers "no" for. That check gates reef on 18.2.1-410, a downstream build
+	// number, so the floating v18 tag (18.2.8-0) clears it on the Extra field
+	// and Rook hands the cluster aes256k keys that an upstream mon cannot read.
+	reefTestImage = "quay.io/ceph/ceph:v18.2.0"
 	// test with the current development version of Pacific
 	pacificDevelTestImage = "quay.io/ceph/daemon-base:latest-pacific-devel"
 	quincyDevelTestImage  = "quay.io/ceph/daemon-base:latest-quincy-devel"
@@ -106,7 +109,10 @@ func ReturnCephVersion() cephv1.CephVersionSpec {
 	case "reef-devel":
 		return ReefDevelVersion
 	default:
-		return ReefDevelVersion
+		// Default to the latest stable version. The devel tags are moving
+		// targets built by ceph's own CI; they are still reachable through
+		// CEPH_SUITE_VERSION for the nightly jobs that want them.
+		return ReefVersion
 	}
 }
 

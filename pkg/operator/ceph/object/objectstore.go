@@ -807,7 +807,7 @@ func createSimilarPools(ctx *Context, pools []string, clusterSpec *cephv1.Cluste
 	if configurePoolsConcurrently() {
 		waitGroup, _ := errgroup.WithContext(ctx.clusterInfo.Context)
 		for _, pool := range pools {
-			// Avoid the loop re-using the same value with a closure
+			// Avoid the loop reusing the same value with a closure
 			pool := pool
 
 			waitGroup.Go(func() error { return createRGWPool(ctx, clusterSpec, poolSpec, pgCount, pool) })

@@ -118,9 +118,11 @@ build.version:
 	@mkdir -p $(OUTPUT_DIR)
 	@echo "$(VERSION)" > $(OUTPUT_DIR)/version
 
-# Change how CRDs are generated for CSVs
-build.common: export NO_OB_OBC_VOL_GEN=true
-build.common: export MAX_DESC_LEN=0
+# Only the docs are skipped here; the CRD manifests must come out byte for byte
+# the same as `make crds` produces, because both this target and the crds-gen
+# job compare the result against what is committed. The CSV-only overrides
+# (NO_OB_OBC_VOL_GEN, MAX_DESC_LEN) belong on the csv target below, which is
+# where downstream master keeps them.
 build.common: export SKIP_GEN_CRD_DOCS=true
 build.common: build.version helm.build mod.check crds gen-rbac
 	@$(MAKE) go.init
