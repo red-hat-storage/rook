@@ -22,12 +22,17 @@ permissions:
 jobs:
   shellcheck:
     name: Shellcheck
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Run ShellCheck
-      uses: ludeeus/action-shellcheck@master
+      uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38 # 2.0.0 (was @master)
       with:
+        # Pinned, not 'stable'. Downstream master pins the same version in its
+        # Makefile (SHELLCHECK_VERSION := v0.10.0); without this the action
+        # downloads whatever is current, which is how v0.12.0 started failing
+        # this job on a script master lints clean.
+        version: v0.10.0
         severity: warning
         check_together: 'yes'
         disable_matcher: false

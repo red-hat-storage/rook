@@ -14,7 +14,7 @@ runs:
         tests/scripts/github-action-helper.sh remove_gcloud_in_runner
 
     - name: Free Disk Space (Ubuntu)
-      uses: jlumbroso/free-disk-space@main
+      uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0 (was @main)
       with:
         # this might remove tools that are actually needed,
         # if set to "true" but frees about 6 GB
@@ -22,7 +22,7 @@ runs:
         large-packages: false
 
     - name: setup golang
-      uses: actions/setup-go@v2
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: "1.20"
 
