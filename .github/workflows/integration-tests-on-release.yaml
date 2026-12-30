@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kubernetes-versions: ["v1.22.17", "v1.24.14", "v1.26.5", "v1.27.2"]
+        kubernetes-versions: ["v1.25.16", "v1.26.14", "v1.27.11"]
     steps:
       - name: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kubernetes-versions: ["v1.22.17", "v1.24.14", "v1.26.5", "v1.27.2"]
+        kubernetes-versions: ["v1.25.16", "v1.26.14", "v1.27.11"]
     steps:
       - name: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -75,9 +75,10 @@ jobs:
       - name: TestCephMultiClusterDeploySuite
         run: |
           tests/scripts/github-action-helper.sh collect_udev_logs_in_background
-          export BLOCK="/dev/$(tests/scripts/github-action-helper.sh find_extra_block_dev)"
-          export TEST_SCRATCH_DEVICE="/dev/${BLOCK}1"
-          export DEVICE_FILTER="$BLOCK"
+          DEVICE_NAME="$(tests/scripts/github-action-helper.sh find_extra_block_dev)"
+          export BLOCK="/dev/${DEVICE_NAME}"
+          export TEST_SCRATCH_DEVICE="/dev/${DEVICE_NAME}"
+          export DEVICE_FILTER="$DEVICE_NAME"
           go test -v -timeout 1800s -run CephMultiClusterDeploySuite github.com/rook/rook/tests/integration
 
       - name: collect common logs
@@ -100,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kubernetes-versions: ["v1.22.17", "v1.24.14", "v1.26.5", "v1.27.2"]
+        kubernetes-versions: ["v1.25.16", "v1.26.14", "v1.27.11"]
     steps:
       - name: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -139,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kubernetes-versions: ["v1.22.17", "v1.24.14", "v1.26.5", "v1.27.2"]
+        kubernetes-versions: ["v1.25.16", "v1.26.14", "v1.27.11"]
     steps:
       - name: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -178,7 +179,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kubernetes-versions: ["v1.22.17", "v1.24.14", "v1.27.2"]
+        kubernetes-versions: ["v1.25.16", "v1.26.14", "v1.27.11"]
     steps:
       - name: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -215,7 +216,7 @@ jobs:
           # Distinct from TestCephUpgradeSuite's artifact, which used this
           # same name. v3 merged same-named uploads silently; v4 fails the
           # second one. Both are `if: failure()` and their matrices overlap
-          # on v1.22.17, v1.24.14 and v1.27.2, so the collision would fire
+          # on every version they both run, so the collision would fire
           # exactly when both suites fail together. Matches the name already
           # used in integration-test-upgrade-suite.yaml.
           name: ceph-upgrade-helm-suite-artifact-${{ matrix.kubernetes-versions }}
@@ -226,7 +227,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kubernetes-versions: ["v1.22.17", "v1.27.2"]
+        kubernetes-versions: ["v1.25.16", "v1.27.11"]
     steps:
       - name: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

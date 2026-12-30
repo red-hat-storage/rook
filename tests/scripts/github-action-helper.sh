@@ -29,19 +29,90 @@ INTERNAL_SERVER_ERROR="500 Internal Server Error"
 # FUNCTIONS #
 #############
 
+# Create one or more real block devices via a local iSCSI (LIO) target so that
+# tests have access to genuine SCSI disks (/dev/sd*). The argument is the number
+# of disks to create (default 1). All disks share a single target/TPG and are
+# exposed as separate LUNs, so a single initiator login attaches them all.
+function create_extra_disk() {
+  local count="${1:-1}"
+  sudo apt install -y targetcli-fb open-iscsi
+  local init_iqn=iqn.2026-02.initiator.local
+  local target_iqn=iqn.2026-02.target.local:disk1
+  echo "InitiatorName=${init_iqn}" | sudo tee /etc/iscsi/initiatorname.iscsi >/dev/null
+  # The target and its initiator ACL are shared by all disks; create them once.
+  # "|| true" keeps re-invocation (to append more disks) idempotent.
+  sudo targetcli /iscsi create ${target_iqn} 2>/dev/null || true
+  sudo targetcli /iscsi/${target_iqn}/tpg1/acls create ${init_iqn} 2>/dev/null || true
+  # Count disks that already exist so additional disks append rather than
+  # clobber lun0 (LIO auto-assigns LUN numbers sequentially in creation order).
+  local existing=0 f
+  for f in ~/iscsi-disk*.img; do
+    if [ -e "$f" ]; then
+      existing=$((existing + 1))
+    fi
+  done
+  local j i lun
+  for j in $(seq 1 "$count"); do
+    i=$((existing + j))
+    lun=$((i - 1))
+    truncate -s 75G ~/iscsi-disk${i}.img
+    sudo targetcli /backstores/fileio create disk${i} ~/iscsi-disk${i}.img 75G
+    # "luns create" auto-maps the new LUN into the existing ACL as
+    # lun${lun} -> mapped_lun${lun}, so the explicit mapping below is a fallback
+    # for targetcli versions that do not auto-map; "|| true" tolerates the
+    # "already exists" error once it has been auto-mapped.
+    sudo targetcli /iscsi/${target_iqn}/tpg1/luns create /backstores/fileio/disk${i}
+    sudo targetcli /iscsi/${target_iqn}/tpg1/acls/${init_iqn} create tpg_lun_or_backstore=lun${lun} mapped_lun=${lun} 2>/dev/null || true
+  done
+  sudo iscsiadm -m discovery -t sendtargets -p 127.0.0.1
+  sudo iscsiadm -m node --login 2>/dev/null || true
+  sudo iscsiadm -m node -R 2>/dev/null || true # rescan to pick up newly-added LUNs
+  sudo udevadm settle 2>/dev/null || true      # wait for the new /dev/sd* to appear
+}
+
+# Print the basename of the first non-boot/loop/nbd whole disk, provisioning an
+# iSCSI disk if none exist. Thin wrapper over find_extra_block_devs(); kept as a
+# convenience for its many callers that expect a single basename.
 function find_extra_block_dev() {
+  local devs
+  mapfile -t devs < <(find_extra_block_devs 1)
+  echo "${devs[0]}" # the first disk
+}
+
+# find_extra_block_devs [min_count]
+# Print ALL non-boot/loop/nbd whole-disk basenames, one per line, in stable
+# lsblk order, provisioning additional iSCSI disks if fewer than min_count exist.
+# This is the single source of truth for disk discovery; find_extra_block_dev()
+# returns the first and find_second_block_dev() the second. Debug goes to stderr
+# so stdout stays clean.
+function find_extra_block_devs() {
+  local min_count="${1:-1}"
   # shellcheck disable=SC2005 # redirect doesn't work with sudo, so use echo
-  echo "$(sudo lsblk)" >/dev/stderr # print lsblk output to stderr for debugging in case of future errors
+  echo "$(sudo lsblk)" >/dev/stderr # print lsblk output to stderr for debugging
   # relevant lsblk --pairs example: (MOUNTPOINT identifies boot partition)(PKNAME is Parent dev ID)
   # NAME="sda15" SIZE="106M" TYPE="part" MOUNTPOINT="/boot/efi" PKNAME="sda"
   # NAME="sdb"   SIZE="75G"  TYPE="disk" MOUNTPOINT=""          PKNAME=""
   # NAME="sdb1"  SIZE="75G"  TYPE="part" MOUNTPOINT="/mnt"      PKNAME="sdb"
   boot_dev="$(sudo lsblk --noheading --list --output MOUNTPOINT,PKNAME | grep boot | awk '{print $2}')"
-  echo "  == find_extra_block_dev(): boot_dev='$boot_dev'" >/dev/stderr # debug in case of future errors
+  local devs count
   # --nodeps ignores partitions
-  extra_dev="$(sudo lsblk --noheading --list --nodeps --output KNAME | grep -v loop | grep -v "$boot_dev" | head -1)"
-  echo "  == find_extra_block_dev(): extra_dev='$extra_dev'" >/dev/stderr # debug in case of future errors
-  echo "$extra_dev" # output of function
+  devs="$(sudo lsblk --noheading --list --nodeps --output KNAME | egrep -v "($boot_dev|loop|nbd)" || true)"
+  count="$(echo "$devs" | grep -c . || true)"
+  if [ "$count" -lt "$min_count" ]; then
+    create_extra_disk "$((min_count - count))" >/dev/stderr
+    devs="$(sudo lsblk --noheading --list --nodeps --output KNAME | egrep -v "($boot_dev|loop|nbd)")"
+  fi
+  echo "  == find_extra_block_devs(): wanted>=${min_count} devs='$(echo "$devs" | tr '\n' ' ')'" >/dev/stderr
+  echo "$devs" # output of function
+}
+
+# Print the basename of a second whole disk, distinct from the primary disk
+# returned by find_extra_block_dev(). Ensures at least two disks exist first
+# (provisioning an iSCSI disk if needed). Debug goes to stderr; stdout is clean.
+function find_second_block_dev() {
+  local devs
+  mapfile -t devs < <(find_extra_block_devs 2)
+  echo "${devs[1]}" # the second disk; find_extra_block_dev() returns the first
 }
 
 function block_dev() {
@@ -107,6 +178,24 @@ function use_local_disk_for_integration_test() {
   sudo apt purge snapd -y
   sudo udevadm control --log-priority=debug
   sudo swapoff --all --verbose
+
+  # Create an extra disk if doesn't exist.
+  : "$(block_dev)"
+  sudo lsblk
+
+  # Stop udev from watching the OSD disk, on every kind of runner. Without this, every
+  # close-after-write on the device retriggers a udev probe of the device, and the resulting
+  # re-probe storm during OSD restarts has been seen to wedge ceph-volume activate in
+  # uninterruptible sleep on the block device lock on runners using the iSCSI fallback disk.
+  # See https://github.com/rook/rook/issues/8975 and https://access.redhat.com/solutions/1465913
+  echo "ACTION==\"add|change\", KERNEL==\"$(block_dev_basename)\", OPTIONS:=\"nowatch\"" | sudo tee -a /etc/udev/rules.d/99-z-rook-nowatch.rules
+  sudo udevadm control --reload-rules || true
+  sudo udevadm trigger || true
+  time sudo udevadm settle || true
+
+  unset pipefail
+  mountpoint -q /mnt || return 0
+  set pipefail
   sudo umount /mnt
   sudo sed -i.bak '/\/mnt/d' /etc/fstab
   # search for the device since it keeps changing between sda and sdb
@@ -118,8 +207,6 @@ function use_local_disk_for_integration_test() {
   # we have observed that some runners keep detaching/re-attaching the additional disk overriding the permissions to the default root:disk
   # for more details see: https://github.com/rook/rook/issues/7405
   echo "SUBSYSTEM==\"block\", ATTR{size}==\"29356032\", ACTION==\"add\", RUN+=\"/bin/chown 167:167 $PARTITION\"" | sudo tee -a /etc/udev/rules.d/01-rook.rules
-  # for below, see: https://access.redhat.com/solutions/1465913
-  echo "ACTION==\"add|change\", KERNEL==\"$(block_dev_basename)\", OPTIONS:=\"nowatch\"" | sudo tee -a /etc/udev/rules.d/99-z-rook-nowatch.rules
   # The partition is still getting reloaded occasionally during operation. See https://github.com/rook/rook/issues/8975
   # Try issuing some disk-inspection commands to jog the system so it won't reload the partitions
   # during OSD provisioning.
@@ -214,11 +301,89 @@ function build_rook() {
   docker images
   if [[ "$build_type" == "build" ]]; then
     docker tag "$(docker images | awk '/build-/ {print $1}')" rook/ceph:local-build
+    load_image_into_cluster rook/ceph:local-build
   fi
 }
 
 function build_rook_all() {
   build_rook build.all
+}
+
+function ensure_kind_is_available() {
+  # The kind-based CI helpers drive the cluster through the kind CLI; fail clearly if it is absent.
+  command -v kind >/dev/null 2>&1 || {
+    echo "the 'kind' command is required but was not found" >&2
+    exit 1
+  }
+}
+
+function ensure_kind_cluster_exists() {
+  # Without this an absent or renamed cluster makes `kind get nodes` print
+  # nothing, so an import loop over it silently does nothing and returns 0.
+  ensure_kind_is_available
+  local cluster="${KIND_CLUSTER_NAME:-kind}"
+  if ! kind get clusters 2>/dev/null | grep -qx "$cluster"; then
+    echo "no kind cluster '$cluster'" >&2
+    exit 1
+  fi
+}
+
+function load_image_into_cluster() {
+  # Under kind, a locally built image lives only in the host docker daemon and must be
+  # explicitly imported into each cluster node's containerd before any pod can run it.
+  #
+  # Import through the node's own ctr rather than `kind load docker-image`: kind's loader parses
+  # the node's containerd config, and the kind version bundled with helm/kind-action cannot read
+  # the config version shipped by current kindest/node images ("unknown containerd config
+  # version: 4"). Piping `docker save` into the node's ctr sidesteps that version mismatch.
+  ensure_kind_cluster_exists
+  local image="${1?image is required}"
+  local cluster="${KIND_CLUSTER_NAME:-kind}"
+  local node
+  for node in $(kind get nodes --name "$cluster"); do
+    docker save "$image" | docker exec -i "$node" ctr --namespace=k8s.io images import -
+  done
+}
+
+function add_host_routes_to_cluster() {
+  # kind runs the cluster inside a docker network, so route the Service and pod CIDRs to the kind
+  # node so host-side tests (the `go test` process runs on the runner; e.g. an S3 PutObject to the
+  # RGW ClusterIP) can reach in-cluster services.
+  ensure_kind_is_available
+  local cluster="${KIND_CLUSTER_NAME:-kind}"
+  local node ip
+  node=$(kind get nodes --name "$cluster" | grep control-plane | head -1)
+  ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$node")
+  [ -n "$ip" ] || { echo "ERROR: no kind node IP for routing" >&2; return 1; }
+  # kind defaults: service subnet 10.96.0.0/16, pod subnet 10.244.0.0/16
+  sudo ip route replace 10.96.0.0/16 via "$ip"
+  sudo ip route replace 10.244.0.0/16 via "$ip"
+  ip route show | grep -E '10\.(96|244)\.' || true   # diagnostic print only
+}
+
+function prepare_kind_node() {
+  # Prepare each kind node for the host-level operations rook performs against the node's host
+  # (remount /sys rw for krbd; install lvm2/cryptsetup for LVM/encryption OSDs). Best-effort: a
+  # failure must not break the raw-device OSD jobs that need none of it.
+  ensure_kind_is_available
+  local cluster="${KIND_CLUSTER_NAME:-kind}"
+  local node
+  for node in $(kind get nodes --name "$cluster"); do
+    # kind mounts the node's /sys read-only, so CSI's `rbd map --device-type krbd` fails with
+    # "rbd: sysfs write failed ... Read-only file system" writing /sys/bus/rbd/add. The node is
+    # privileged, so remount /sys read-write to let kernel RBD mapping work.
+    docker exec "$node" mount -o remount,rw /sys ||
+      echo "WARNING: could not remount /sys rw in kind node $node" >&2
+    # Rook provisions LVM- and encryption-backed OSDs by running lvm/cryptsetup in the node's
+    # mount namespace; kindest/node images don't ship those tools, so install them.
+    for _ in 1 2 3; do
+      if docker exec "$node" sh -c "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y lvm2 cryptsetup"; then
+        break
+      fi
+      echo "WARNING: could not install lvm2/cryptsetup into kind node $node; retrying" >&2
+      sleep 5
+    done
+  done
 }
 
 function validate_yaml() {
@@ -264,9 +429,10 @@ function deploy_manifest_with_local_build() {
   kubectl create -f $1
 }
 
-# Deploy toolbox with same ceph version as the cluster-test for ci
+# Deploy toolbox with same ceph version as the cluster-test for ci.
+# toolbox.yaml and cluster-test.yaml both carry the ceph version this branch
+# ships, so there is nothing to rewrite here; downstream master does the same.
 function deploy_toolbox() {
-  sed -i 's/image: quay\.io\/ceph\/ceph:.*/image: quay.io\/ceph\/ceph:v18/' toolbox.yaml
   kubectl create -f toolbox.yaml
 }
 
@@ -366,13 +532,18 @@ function wait_for_prepare_pod() {
 }
 
 function wait_for_cleanup_pod() {
+  # rook names the disk-cleanup job per node: cluster-cleanup-job-<node>. Resolve the actual k8s
+  # node name rather than assuming it equals the runner hostname ($(uname -n)): under kind the
+  # node is "kind-control-plane", not the runner host.
+  local node
+  node="$(kubectl get nodes -o name | head -1 | cut -d/ -f2)"
   timeout 180 bash <<EOF
-until kubectl --namespace rook-ceph logs job/cluster-cleanup-job-$(uname -n); do
+until kubectl --namespace rook-ceph logs job/cluster-cleanup-job-${node}; do
   echo "waiting for cleanup up pod to be present"
   sleep 1
 done
 EOF
-  kubectl --namespace rook-ceph logs --follow job/cluster-cleanup-job-"$(uname -n)"
+  kubectl --namespace rook-ceph logs --follow job/cluster-cleanup-job-"${node}"
 }
 
 function wait_for_ceph_to_be_ready() {
@@ -424,26 +595,26 @@ function create_LV_on_disk() {
 }
 
 function deploy_first_rook_cluster() {
-  BLOCK="/dev/$(tests/scripts/github-action-helper.sh find_extra_block_dev)"
-  export BLOCK
+  # deviceFilter is a regex matched against the bare device name that lsblk
+  # reports ("sda1"), not against a path, so a "/dev/" prefix never matches
+  DEVICE_NAME="$(tests/scripts/github-action-helper.sh find_extra_block_dev)"
   create_cluster_prerequisites
   cd deploy/examples/
 
   deploy_manifest_with_local_build operator.yaml
   yq w -i -d1 cluster-test.yaml spec.dashboard.enabled false
   yq w -i -d1 cluster-test.yaml spec.storage.useAllDevices false
-  yq w -i -d1 cluster-test.yaml spec.storage.deviceFilter "${BLOCK}"1
+  yq w -i -d1 cluster-test.yaml spec.storage.deviceFilter "${DEVICE_NAME}"1
   kubectl create -f cluster-test.yaml
   deploy_toolbox
 }
 
 function deploy_second_rook_cluster() {
-  BLOCK="/dev/$(tests/scripts/github-action-helper.sh find_extra_block_dev)"
-  export BLOCK
+  DEVICE_NAME="$(tests/scripts/github-action-helper.sh find_extra_block_dev)"
   cd deploy/examples/
   NAMESPACE=rook-ceph-secondary envsubst <common-second-cluster.yaml | kubectl create -f -
   sed -i 's/namespace: rook-ceph/namespace: rook-ceph-secondary/g' cluster-test.yaml
-  yq w -i -d1 cluster-test.yaml spec.storage.deviceFilter "${BLOCK}"2
+  yq w -i -d1 cluster-test.yaml spec.storage.deviceFilter "${DEVICE_NAME}"2
   yq w -i -d1 cluster-test.yaml spec.dataDirHostPath "/var/lib/rook-external"
   kubectl create -f cluster-test.yaml
   yq w -i toolbox.yaml metadata.namespace rook-ceph-secondary
@@ -451,18 +622,31 @@ function deploy_second_rook_cluster() {
 }
 
 function wait_for_rgw() {
-  for _ in {1..120}; do
+  # both loops used to fall through to a successful return when they ran out of
+  # retries, so a missing rgw cost 20 minutes here and then failed much later in
+  # a test that looked unrelated. fail where the problem actually is.
+  for i in {1..120}; do
     if [ "$(kubectl -n "$1" get pod -l app=rook-ceph-rgw --no-headers --field-selector=status.phase=Running | wc -l)" -ge 1 ]; then
       echo "rgw pod is found"
       break
     fi
+    if [ "$i" -eq 120 ]; then
+      echo "no running rgw pod in namespace $1"
+      kubectl -n "$1" get pod,cephobjectrealm,cephobjectzonegroup,cephobjectzone,cephobjectstore
+      return 1
+    fi
     echo "waiting for rgw pods"
     sleep 5
   done
-  for _ in {1..120}; do
+  for i in {1..120}; do
     if [ "$(kubectl -n "$1" get deployment -l app=rook-ceph-rgw -o yaml | yq read - 'items[0].status.readyReplicas')" -ge 1 ]; then
       echo "rgw is ready"
-      break
+      return 0
+    fi
+    if [ "$i" -eq 120 ]; then
+      echo "rgw deployment in namespace $1 never became ready"
+      kubectl -n "$1" get deployment -l app=rook-ceph-rgw -o wide
+      return 1
     fi
     echo "waiting for rgw becomes ready"
     sleep 5
@@ -582,22 +766,16 @@ function create_helm_tag() {
 }
 
 function deploy_multus() {
-  # download the multus daemonset, and remove mem and cpu limits that cause it to crash on minikube
-  curl https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/master/deployments/multus-daemonset-thick.yml |
-    sed -e 's/cpu: /# cpu: /g' -e 's/memory: /# memory: /g' |
-    kubectl apply -f -
-
-  # install whereabouts
-  kubectl apply \
-    -f https://raw.githubusercontent.com/k8snetworkplumbingwg/whereabouts/master/doc/crds/daemonset-install.yaml \
-    -f https://github.com/k8snetworkplumbingwg/whereabouts/raw/master/doc/crds/whereabouts.cni.cncf.io_ippools.yaml \
-    -f https://github.com/k8snetworkplumbingwg/whereabouts/raw/master/doc/crds/whereabouts.cni.cncf.io_overlappingrangeipreservations.yaml
+  # Install multus, the whereabouts CNI binaries and the whereabouts CRDs, and
+  # wait for all three to be ready. The multus validation workflow uses the same
+  # script against a kind cluster, so this is the setup known to work here.
+  tests/scripts/multus/setup-multus.sh
 
   # create the rook-ceph namespace if it doesn't exist, the NAD will go in this namespace
   kubectl create namespace rook-ceph || true
 
   # install network attachment definitions
-  IFACE="eth0" # the runner has eth0 so we don't need any heuristics to find the interface
+  IFACE="eth0" # the kind node has eth0 so we don't need any heuristics to find the interface
   kubectl apply -f - <<EOF
 ---
 apiVersion: k8s.cni.cncf.io/v1
@@ -718,26 +896,6 @@ function remove_gcloud_in_runner() {
   sudo apt-get remove -y azure-cli google-chrome-stable firefox powershell mono-devel libgl1-mesa-dri
   sudo apt-get autoremove -y
   sudo apt-get clean
-}
-
-function install_minikube_with_none_driver() {
-  CRICTL_VERSION="v1.26.0"
-  MINIKUBE_VERSION="v1.29.0"
-
-  sudo apt update
-  sudo apt install -y conntrack socat
-  curl -LO https://storage.googleapis.com/minikube/releases/$MINIKUBE_VERSION/minikube_latest_amd64.deb
-  sudo dpkg -i minikube_latest_amd64.deb
-  rm -f minikube_latest_amd64.deb
-  curl -LO https://github.com/Mirantis/cri-dockerd/releases/download/v0.3.0/cri-dockerd_0.3.0.3-0.ubuntu-focal_amd64.deb
-  sudo dpkg -i cri-dockerd_0.3.0.3-0.ubuntu-focal_amd64.deb
-  rm -f cri-dockerd_0.3.0.3-0.ubuntu-focal_amd64.deb
-  wget https://github.com/kubernetes-sigs/cri-tools/releases/download/$CRICTL_VERSION/crictl-$CRICTL_VERSION-linux-amd64.tar.gz
-  sudo tar zxvf crictl-$CRICTL_VERSION-linux-amd64.tar.gz -C /usr/local/bin
-  rm -f crictl-$CRICTL_VERSION-linux-amd64.tar.gz
-  sudo sysctl fs.protected_regular=0
-  export MINIKUBE_HOME=$HOME CHANGE_MINIKUBE_NONE_USER=true KUBECONFIG=$HOME/.kube/config
-  sudo -E minikube start --kubernetes-version="$1" --driver=none --memory 6g --cpus=2 --addons ingress --cni=calico
 }
 
 function check_keys_exists() {
