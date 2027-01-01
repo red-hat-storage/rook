@@ -17,7 +17,7 @@ runs:
         tests/scripts/github-action-helper.sh remove_gcloud_in_runner
 
     - name: Free Disk Space (Ubuntu)
-      uses: jlumbroso/free-disk-space@main
+      uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0 (was @main)
       with:
         # this might remove tools that are actually needed,
         # if set to "true" but frees about 6 GB
@@ -25,14 +25,45 @@ runs:
         large-packages: false
 
     - name: setup golang
-      uses: actions/setup-go@v2
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: "1.20"
 
-    - name: Setup Minikube
+    - name: create the host paths kind bind-mounts
       shell: bash --noprofile --norc -eo pipefail -x {0}
       run: |
-        tests/scripts/github-action-helper.sh install_minikube_with_none_driver ${{ inputs.kubernetes-version }}
+        # kind-config.yaml bind-mounts these into the node. Docker would create
+        # a missing hostPath as a root-owned directory; make them first so the
+        # ownership matches what the disk helpers expect.
+        sudo mkdir -p /var/lib/rook /run/udev
+
+    - name: create kind cluster
+      uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+      with:
+        # Pin kind; its release sets which kindest/node image versions are available.
+        # v0.22.0 is the release that publishes the 1.25-1.27 node images this
+        # branch tests against. Downstream master pins v0.32.0, which only
+        # publishes much newer ones.
+        version: v0.22.0
+        # Each matrix kubernetes-version needs a published kindest/node:<version> image.
+        node_image: kindest/node:${{ inputs.kubernetes-version }}
+        # kubectl comes from the action; keep it on the cluster's own minor
+        # rather than the action's much newer default.
+        kubectl_version: ${{ inputs.kubernetes-version }}
+        # See the config; it bind-mounts the host paths the disk-prep helpers need.
+        config: tests/config/kind-config.yaml
+        cluster_name: kind
+        wait: 300s
+        # Runner is ephemeral; some jobs hold node devices via the /dev mount, wedging teardown.
+        ignore_failed_clean: "true"
+
+    - name: prepare the kind node
+      shell: bash --noprofile --norc -eo pipefail -x {0}
+      run: tests/scripts/github-action-helper.sh prepare_kind_node
+
+    - name: route host to cluster services
+      shell: bash --noprofile --norc -eo pipefail -x {0}
+      run: tests/scripts/github-action-helper.sh add_host_routes_to_cluster
 
     - name: print k8s cluster status
       shell: bash --noprofile --norc -eo pipefail -x {0}

@@ -21,14 +21,14 @@ permissions:
 
 jobs:
   yaml-linter:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: 3.9
 
@@ -39,16 +39,19 @@ jobs:
         run: yamllint -c .github/workflows/.yamllint deploy/examples/ --no-warnings
 
   pylint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: 3.9
+          # the psf/black action below runs on whatever python this step
+          # installs, and black 26.x imports tomllib, which is only in the
+          # standard library from 3.11. Downstream master uses 3.12 here too.
+          python-version: "3.12"
 
       - name: Install pylint and requirements
         run: |
@@ -61,4 +64,4 @@ jobs:
         run: pylint $(git ls-files '*.py') -E
 
       - name: Setup black for py
-        uses: psf/black@stable
+        uses: psf/black@d90b523343f036139c25bec90a5f3cc13945b33f # 26.12.0 (was @stable)

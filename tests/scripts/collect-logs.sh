@@ -37,7 +37,19 @@ for NAMESPACE in "${NAMESPACES[@]}"; do
 
       # collect logs for pods along the way
       if [[ "$KIND" == 'pod' ]]; then
-        kubectl -n "$NAMESPACE" logs --all-containers "$resource" >"${NS_DIR}"/logs--"$resource".txt
+        # '--all-containers' gives up on the whole pod as soon as one container has no
+        # log yet, which is exactly the case worth reading: a pod wedged on a crashing
+        # init container. Fall back to asking for each container by name.
+        if ! kubectl -n "$NAMESPACE" logs --all-containers "$resource" >"${NS_DIR}"/logs--"$resource".txt 2>/dev/null; then
+          : >"${NS_DIR}"/logs--"$resource".txt
+          for container in $(kubectl -n "$NAMESPACE" get pod "$resource" \
+            -o jsonpath='{.spec.initContainers[*].name} {.spec.containers[*].name}'); do
+            {
+              echo "===== container ${container} ====="
+              kubectl -n "$NAMESPACE" logs "$resource" -c "$container" 2>&1 || true
+            } >>"${NS_DIR}"/logs--"$resource".txt
+          done
+        fi
       fi
     done
   done

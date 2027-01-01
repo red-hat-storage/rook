@@ -8,13 +8,19 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: curl test script
+      shell: bash --noprofile --norc -eo pipefail -x {0}
+      run: |
+        curl -fsSL "https://raw.githubusercontent.com/subhamkrai/test-centralised-ci/main/scripts/rook/github-action-helper.sh" -o /tmp/github-action-helper.sh
+        chmod +x /tmp/github-action-helper.sh
+
     - name: manually remove gcloud
       shell: bash --noprofile --norc -eo pipefail -x {0}
       run: |
-        tests/scripts/github-action-helper.sh remove_gcloud_in_runner
+        /tmp/github-action-helper.sh remove_gcloud_in_runner
 
     - name: Free Disk Space (Ubuntu)
-      uses: jlumbroso/free-disk-space@main
+      uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0 (was @main)
       with:
         # this might remove tools that are actually needed,
         # if set to "true" but frees about 6 GB
@@ -22,23 +28,53 @@ runs:
         large-packages: false
 
     - name: setup golang
-      uses: actions/setup-go@v2
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: "1.20"
 
-    - name: Setup Minikube
+    - name: create the host paths kind bind-mounts
       shell: bash --noprofile --norc -eo pipefail -x {0}
       run: |
-        tests/scripts/github-action-helper.sh install_minikube_with_none_driver v1.27.3
+        # kind-config.yaml bind-mounts these into the node. Docker would create
+        # a missing hostPath as a root-owned directory; make them first so the
+        # ownership matches what the disk helpers expect.
+        sudo mkdir -p /var/lib/rook /run/udev
+
+    - name: create kind cluster
+      uses: subhamkrai/test-centralised-ci/.github/actions/k8s-setup@main
+      with:
+        # Pin kind; its release sets which kindest/node image versions are available.
+        # v0.22.0 is the release that publishes the 1.25-1.27 node images this
+        # branch tests against. Downstream master pins v0.32.0, which only
+        # publishes much newer ones.
+        kind-version: v0.22.0
+        node-image-repo: kindest/node
+        # kubectl comes from the action; keep it on the cluster's own minor
+        # rather than the action's much newer default.
+        kubernetes-version: v1.27.11
+        # See the config; it bind-mounts the host paths the disk-prep helpers need.
+        config: tests/config/kind-config.yaml
+        cluster-name: kind
+        wait: 300s
+        # Runner is ephemeral; some jobs hold node devices via the /dev mount, wedging teardown.
+        ignore-failed-clean: "true"
+
+    - name: prepare the kind node
+      shell: bash --noprofile --norc -eo pipefail -x {0}
+      run: /tmp/github-action-helper.sh prepare_kind_node
+
+    - name: route host to cluster services
+      shell: bash --noprofile --norc -eo pipefail -x {0}
+      run: /tmp/github-action-helper.sh add_host_routes_to_cluster
 
     - name: install deps
       shell: bash --noprofile --norc -eo pipefail -x {0}
-      run: tests/scripts/github-action-helper.sh install_deps
+      run: /tmp/github-action-helper.sh install_deps
 
     - name: print k8s cluster status
       shell: bash --noprofile --norc -eo pipefail -x {0}
-      run: tests/scripts/github-action-helper.sh print_k8s_cluster_status
+      run: /tmp/github-action-helper.sh print_k8s_cluster_status
 
     - name: build rook
       shell: bash --noprofile --norc -eo pipefail -x {0}
-      run: tests/scripts/github-action-helper.sh build_rook
+      run: /tmp/github-action-helper.sh build_rook
